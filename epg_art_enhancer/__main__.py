@@ -9,12 +9,12 @@ from pathlib import Path
 
 from aiohttp import web
 
-from guide_enhancer import __version__
-from guide_enhancer.artwork import Artwork
-from guide_enhancer.cache import Retention
-from guide_enhancer.feeds import NameCache
-from guide_enhancer.guide import Guide
-from guide_enhancer.web import RequestLog, create_app
+from epg_art_enhancer import __version__
+from epg_art_enhancer.artwork import Artwork
+from epg_art_enhancer.cache import Retention
+from epg_art_enhancer.feeds import NameCache
+from epg_art_enhancer.guide import Guide
+from epg_art_enhancer.web import RequestLog, create_app
 
 
 def _number(env, name: str, default: float, low: float, high: float) -> float:
@@ -61,9 +61,9 @@ def main() -> None:
     logging.basicConfig(level=os.environ.get('LOG_LEVEL', 'INFO'),
                         format='%(asctime)s %(levelname)s %(name)s: %(message)s')
     socket.getaddrinfo = NameCache(socket.getaddrinfo)
-    logging.getLogger(__name__).info('guide-enhancer %s', __version__)
+    logging.getLogger(__name__).info('epg-art-enhancer %s', __version__)
     web.run_app(build_app(), port=int(_number(os.environ, 'PORT', 8080, 1, 65535)), access_log_class=RequestLog,
-                access_log=logging.getLogger('guide_enhancer.requests'))
+                access_log=logging.getLogger('epg_art_enhancer.requests'))
 
 
 if __name__ == '__main__':

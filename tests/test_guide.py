@@ -12,10 +12,10 @@ from threading import Thread
 from aiohttp import web
 from aiohttp.test_utils import TestClient, TestServer, make_mocked_request
 
-from guide_enhancer import feeds, pictures
-from guide_enhancer.__main__ import build_app
-from guide_enhancer.guide import Guide
-from guide_enhancer.web import RequestLog, create_app
+from epg_art_enhancer import feeds, pictures
+from epg_art_enhancer.__main__ import build_app
+from epg_art_enhancer.guide import Guide
+from epg_art_enhancer.web import RequestLog, create_app
 from tests.fakes import FakeTmdb, result
 
 PUBLIC = 'http://guide.example.lan'

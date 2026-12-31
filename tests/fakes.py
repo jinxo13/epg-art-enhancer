@@ -4,8 +4,8 @@ from pathlib import Path
 from aiohttp import web
 from aiohttp.test_utils import TestServer
 
-from guide_enhancer.artwork import Artwork
-from guide_enhancer.tvmaze import TvMaze
+from epg_art_enhancer.artwork import Artwork
+from epg_art_enhancer.tvmaze import TvMaze
 
 KEY = 'test-key'
 TOKEN = 'eyJ.test-token'

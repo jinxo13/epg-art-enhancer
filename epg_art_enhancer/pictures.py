@@ -10,7 +10,7 @@ from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from guide_enhancer.feeds import DAY, USER_AGENT, write
+from epg_art_enhancer.feeds import DAY, USER_AGENT, write
 
 KEEP = {True: 7 * DAY, False: DAY}  # recheck working pictures weekly, missing ones daily
 FORGET = 14 * DAY

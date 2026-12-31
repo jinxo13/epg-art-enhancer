@@ -10,11 +10,11 @@ from urllib.parse import parse_qsl
 from aiohttp import web
 from aiohttp.abc import AbstractAccessLogger
 
-from guide_enhancer.artwork import Artwork
-from guide_enhancer.guide import Guide
-from guide_enhancer.matching import Hint, normalise
-from guide_enhancer.pages import ARTWORK, ARTWORK_PATH, DETAILS_PATH, GUIDE, address, artwork_html, details_page
-from guide_enhancer.tmdb import ArtworkError
+from epg_art_enhancer.artwork import Artwork
+from epg_art_enhancer.guide import Guide
+from epg_art_enhancer.matching import Hint, normalise
+from epg_art_enhancer.pages import ARTWORK, ARTWORK_PATH, DETAILS_PATH, GUIDE, address, artwork_html, details_page
+from epg_art_enhancer.tmdb import ArtworkError
 
 log = logging.getLogger(__name__)
 ARTWORK_SEARCH_ROWS = 20

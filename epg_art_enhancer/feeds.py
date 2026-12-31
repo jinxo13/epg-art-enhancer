@@ -14,7 +14,7 @@ from pathlib import Path
 
 MAX_XML = 30 * 1024 * 1024  # some players refuse more than 32 MiB
 DAY = 86400
-USER_AGENT = 'guide-enhancer'
+USER_AGENT = 'epg-art-enhancer'
 IPTV_NUMBERS = 1000  # IPTV channels are numbered 1000 plus their own number
 IPTV_PAST_SECONDS = 2 * 3600  # how long a finished IPTV programme stays listed
 # titles that end with the episode: "Name S3 Ep. 4" or "Name: Season 3 Episode 4"

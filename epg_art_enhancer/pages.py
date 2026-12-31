@@ -7,12 +7,12 @@ from urllib.parse import urlencode, urlsplit
 
 from aiohttp import web
 
-from guide_enhancer import __version__
-from guide_enhancer.artwork import Artwork
-from guide_enhancer.guide import Guide
-from guide_enhancer.matching import normalise
-from guide_enhancer.tmdb import tmdb_link
-from guide_enhancer.tvmaze import PICTURES as TVMAZE_PICTURES
+from epg_art_enhancer import __version__
+from epg_art_enhancer.artwork import Artwork
+from epg_art_enhancer.guide import Guide
+from epg_art_enhancer.matching import normalise
+from epg_art_enhancer.tmdb import tmdb_link
+from epg_art_enhancer.tvmaze import PICTURES as TVMAZE_PICTURES
 
 GUIDE = web.AppKey('guide', Guide)
 ARTWORK = web.AppKey('artwork', Artwork)
@@ -84,7 +84,7 @@ line-height:1;padding:.2rem .5rem}
 
 def _tabs(current: str, artwork: bool) -> str:
     pages = [(DETAILS_PATH, 'Details'), *([(ARTWORK_PATH, 'Artwork')] if artwork else [])]
-    return '<header><div><strong>Guide Enhancer</strong><nav class="tabs">' + ''.join(
+    return '<header><div><strong>EPG-Art-Enhancer</strong><nav class="tabs">' + ''.join(
         f'<a href="{path}"{" aria-current=" + chr(34) + "page" + chr(34) if path == current else ""}>{name}</a>'
         for path, name in pages) + '</nav></div></header>'
 
@@ -253,7 +253,7 @@ async def details_page(request: web.Request) -> web.Response:
     body = ''.join(f'<section class="card"><h2>{name}</h2>{_rows(rows)}</section>' for name, rows in sections)
     page = f"""<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Guide Enhancer</title>
+<title>EPG-Art-Enhancer</title>
 {PAGE_STYLE}
 </head><body>
 {_tabs(DETAILS_PATH, artwork is not None)}

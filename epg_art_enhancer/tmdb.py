@@ -8,8 +8,8 @@ from pathlib import Path
 
 import aiohttp
 
-from guide_enhancer.matching import _year
-from guide_enhancer.tvmaze import SITE as TVMAZE_SITE
+from epg_art_enhancer.matching import _year
+from epg_art_enhancer.tvmaze import SITE as TVMAZE_SITE
 
 TMDB_API = 'https://api.themoviedb.org/3'
 TMDB_IMAGES = 'https://image.tmdb.org/t/p/'

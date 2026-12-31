@@ -2,9 +2,9 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from guide_enhancer import clues
-from guide_enhancer.artwork import REFRESH_SECONDS
-from guide_enhancer.cache import DAY, Retention, Store, clear_files, touch
+from epg_art_enhancer import clues
+from epg_art_enhancer.artwork import REFRESH_SECONDS
+from epg_art_enhancer.cache import DAY, Retention, Store, clear_files, touch
 from tests.fakes import FakeTmdb, result
 from tests.test_clues import programme
 

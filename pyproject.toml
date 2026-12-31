@@ -3,7 +3,7 @@ requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "guide-enhancer"
+name = "epg-art-enhancer"
 dynamic = ["version"]
 description = "Makes one XMLTV guide with working pictures, and serves show artwork by title"
 readme = "README.md"
@@ -14,13 +14,13 @@ authors = [{name = "Hamish McNeish"}]
 dependencies = ["aiohttp>=3.10,<4", "rapidfuzz==3.14.7", "tzdata>=2024.1"]
 
 [tool.setuptools.dynamic]
-version = {attr = "guide_enhancer.__version__"}
+version = {attr = "epg_art_enhancer.__version__"}
 
 [tool.setuptools.packages.find]
-include = ["guide_enhancer*"]
+include = ["epg_art_enhancer*"]
 
 [tool.setuptools.package-data]
-guide_enhancer = ["static/*"]
+epg_art_enhancer = ["static/*"]
 
 [tool.ruff]
 line-length = 120
@@ -28,4 +28,4 @@ target-version = "py312"
 
 [tool.coverage.run]
 branch = true
-source = ["guide_enhancer"]
+source = ["epg_art_enhancer"]

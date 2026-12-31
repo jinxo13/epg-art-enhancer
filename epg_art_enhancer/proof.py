@@ -1,9 +1,9 @@
 """What the guide's clues prove about a title: which of TMDB's shows of the name it is"""
 from __future__ import annotations
 
-from guide_enhancer.clues import Channel, TitleClues, content_words
-from guide_enhancer.matching import _titles, _year, clean_title, loose, normalise
-from guide_enhancer.tmdb import ArtworkError, Tmdb
+from epg_art_enhancer.clues import Channel, TitleClues, content_words
+from epg_art_enhancer.matching import _titles, _year, clean_title, loose, normalise
+from epg_art_enhancer.tmdb import ArtworkError, Tmdb
 
 PROOF_CANDIDATES = 6
 DESCRIPTION_WORDS = 3  # a description must share this many words with an overview to pick it,

@@ -3,9 +3,9 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from guide_enhancer.artwork import DETAILS_MAX_AGE_SECONDS, ERROR_RETRY_SECONDS, NOT_FOUND_RETRY_SECONDS
-from guide_enhancer.matching import Hint, choose, likeness, loose, normalise, shorter_queries, without_prefix
-from guide_enhancer.tmdb import ArtworkError, parse_reference, summarise, tmdb_link
+from epg_art_enhancer.artwork import DETAILS_MAX_AGE_SECONDS, ERROR_RETRY_SECONDS, NOT_FOUND_RETRY_SECONDS
+from epg_art_enhancer.matching import Hint, choose, likeness, loose, normalise, shorter_queries, without_prefix
+from epg_art_enhancer.tmdb import ArtworkError, parse_reference, summarise, tmdb_link
 from tests.fakes import KEY, TOKEN, FakeTmdb, result
 
 SHOW_DETAILS = {'id': 82728, 'name': 'Bluey', 'first_air_date': '2018-10-01', 'last_air_date': '2024-04-14',
@@ -196,7 +196,7 @@ class ArtworkTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_errors_wait_before_asking_again(self):
         self.tmdb.fail = True
-        with self.assertLogs('guide_enhancer.artwork', 'INFO'):
+        with self.assertLogs('epg_art_enhancer.artwork', 'INFO'):
             self.assertIsNone(await self.art.image('Bluey', 'poster'))
         self.assertIsNone(self.art.entry('Bluey'))
         self.tmdb.fail = False
@@ -280,7 +280,7 @@ class ArtworkTests(unittest.IsolatedAsyncioTestCase):
     async def test_unreadable_index_is_ignored(self):
         self.path.mkdir(parents=True, exist_ok=True)
         (self.path / 'index.json').write_text('{not json')
-        with self.assertLogs('guide_enhancer.cache', 'WARNING'):
+        with self.assertLogs('epg_art_enhancer.cache', 'WARNING'):
             art = self.tmdb.artwork(self.path)
         self.assertEqual(art.entries(), [])
 
@@ -334,7 +334,7 @@ class ArtworkTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_not_open(self):
         art = self.tmdb.artwork(Path(self.folder.name) / 'closed')
-        with self.assertLogs('guide_enhancer.artwork', 'INFO'):
+        with self.assertLogs('epg_art_enhancer.artwork', 'INFO'):
             self.assertIsNone(await art.image('Bluey', 'poster'))
 
 

@@ -23,9 +23,9 @@ from urllib.parse import urlsplit
 
 import aiohttp
 
-from guide_enhancer.cache import Entry, Retention, Store, clear_files, touch
-from guide_enhancer.clues import TitleClues
-from guide_enhancer.matching import (
+from epg_art_enhancer.cache import Entry, Retention, Store, clear_files, touch
+from epg_art_enhancer.clues import TitleClues
+from epg_art_enhancer.matching import (
     SHOPPING,
     Hint,
     _exactness,
@@ -37,8 +37,8 @@ from guide_enhancer.matching import (
     shorter_queries,
     without_prefix,
 )
-from guide_enhancer.proof import Proof
-from guide_enhancer.tmdb import (
+from epg_art_enhancer.proof import Proof
+from epg_art_enhancer.tmdb import (
     LOOKUPS_AT_ONCE,
     TMDB_API,
     TMDB_IMAGES,
@@ -47,7 +47,7 @@ from guide_enhancer.tmdb import (
     parse_reference,
     summarise,
 )
-from guide_enhancer.tvmaze import TvMaze, TvMazeError
+from epg_art_enhancer.tvmaze import TvMaze, TvMazeError
 
 logger = logging.getLogger(__name__)
 

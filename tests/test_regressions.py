@@ -5,8 +5,8 @@ import unittest
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
-from guide_enhancer import clues, feeds
-from guide_enhancer.guide import Guide
+from epg_art_enhancer import clues, feeds
+from epg_art_enhancer.guide import Guide
 from tests.fakes import FakeTmdb, result
 from tests.test_clues import programme
 
@@ -92,7 +92,7 @@ class HealthRegressions(unittest.IsolatedAsyncioTestCase):
 
         feed = guide_feed(48)
         guide = self.guide(lambda _: feed, Broken())
-        with self.assertLogs('guide_enhancer.guide', 'WARNING'):
+        with self.assertLogs('epg_art_enhancer.guide', 'WARNING'):
             await guide.build()
         self.assertTrue(guide.path.exists())
         self.assertTrue(guide.health()['degraded'])

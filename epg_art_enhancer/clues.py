@@ -11,7 +11,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass, field
 from datetime import datetime
 
-from guide_enhancer.matching import SHOPPING, SKIP_GENRES, Hint, clean_title, normalise
+from epg_art_enhancer.matching import SHOPPING, SKIP_GENRES, Hint, clean_title, normalise
 
 EPISODES_KEPT = 4  # per channel: enough to prove a show without asking TMDB about every season
 MAX_SEASON = 1900  # feeds number some daily programmes by year

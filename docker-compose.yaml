@@ -1,8 +1,8 @@
 services:
-  guide-enhancer:
+  epg-art-enhancer:
     build: .
-    image: local/guide-enhancer:latest
-    container_name: guide-enhancer
+    image: local/epg-art-enhancer:latest
+    container_name: epg-art-enhancer
     restart: unless-stopped
     user: "${PUID:-1000}:${PGID:-1000}"
     environment:

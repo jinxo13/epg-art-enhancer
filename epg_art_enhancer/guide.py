@@ -10,10 +10,10 @@ from collections.abc import Callable
 from pathlib import Path
 from urllib.parse import urlencode
 
-from guide_enhancer import clues as guide_clues
-from guide_enhancer import feeds, pictures
-from guide_enhancer.artwork import Artwork
-from guide_enhancer.matching import Hint, normalise
+from epg_art_enhancer import clues as guide_clues
+from epg_art_enhancer import feeds, pictures
+from epg_art_enhancer.artwork import Artwork
+from epg_art_enhancer.matching import Hint, normalise
 
 log = logging.getLogger(__name__)
 # the guide is unhealthy with less of the main feed than this still to come
