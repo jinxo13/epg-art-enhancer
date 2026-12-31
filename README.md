@@ -39,6 +39,7 @@ The first build looks up every title and takes several minutes; `/health` answer
 | Request | Answer |
 |---|---|
 | `/guide.xml` | The finished guide |
+| `/ready` | 200 once there is a guide to serve |
 | `/health` | Counts from the last build, and its age |
 | `/artwork/poster?title=…`, `/artwork/landscape?title=…` | A picture, or 404 |
 | `/artwork/details?title=…` | What TMDB says about the show or movie, as JSON |
@@ -49,6 +50,8 @@ The artwork requests also take `key` (which show of that name, as in the guide's
 `episode`. The corrections page has no login: keep the server on a private network.
 
 ## Health
+
+`/ready` answers 200 once there is a guide to serve, however old, and 503 until the first is built.
 
 `/health` answers 503 when the guide is more than two days old, or has less than three hours of the main feed's
 listings still to come. `degraded` is true when a build had to do without something: a feed (the last copy of the
