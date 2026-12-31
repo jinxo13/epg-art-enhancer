@@ -1,4 +1,5 @@
 import asyncio
+import json
 import logging
 import tempfile
 import time
@@ -109,7 +110,7 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
         self.tmdb = FakeTmdb()
         await self.tmdb.server.start_server()
         for title in ('Gone', 'Bare', 'Extra'):
-            self.tmdb.results[title] = [result('tv', len(title), title)]
+            self.tmdb.results[title] = [result('tv', len(title), title, backdrop=None if title == 'Extra' else '/b.jpg')]
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.artwork = self.tmdb.artwork(Path(folder.name) / 'artwork')
@@ -130,19 +131,84 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
         tree = ET.fromstring(await (await self.client.get('/guide.xml')).read())
         icons = {p.findtext('title'): i.get('src') if (i := p.find('icon')) is not None else None
                  for p in tree.findall('programme')}
-        self.assertEqual(icons, {'Good': 'http://x/good', 'Gone': PUBLIC + '/artwork/poster?title=Gone',
+        self.assertEqual(icons, {'Good': 'http://x/good', 'Gone': PUBLIC + '/artwork/landscape?title=Gone',
                                  'Unlisted': 'http://x/gone', 'Unsure': 'http://x/timeout',
-                                 'Bare': PUBLIC + '/artwork/poster?title=Bare', 'Extra': PUBLIC + '/artwork/poster?title=Extra'})
+                                 'Bare': PUBLIC + '/artwork/landscape?title=Bare', 'Extra': PUBLIC + '/artwork/poster?title=Extra'})
         health = await (await self.client.get('/health')).json()
         self.assertEqual((health['filled'], health['healthy'], health['numbered']), (3, True, 1))
 
     async def test_artwork_by_title(self):
         response = await self.client.get('/artwork/poster', params={'title': 'Gone', 'season': '1'})
         self.assertEqual((response.status, response.content_type), (200, 'image/jpeg'))
-        self.tmdb.details['tv/4'] = {'name': 'Gone'}
-        self.assertEqual((await (await self.client.get('/artwork/details?title=Gone')).json())['tmdb'], 'tv/4')
+        self.tmdb.details['tv/4'] = {'name': 'Gone', 'aggregate_credits': {'cast': [
+            {'id': 7, 'name': 'Ada Example', 'roles': [{'character': 'Captain'}], 'profile_path': '/ada.jpg'}, {'name': 'Bo Sample'}]}}
+        details = await (await self.client.get('/artwork/details?title=Gone')).json()
+        self.assertEqual(details['tmdb'], 'tv/4')
+        self.assertTrue(details['cast'][0].pop('photo').endswith('/ada.jpg'))
+        self.assertEqual(details['cast'], [{'id': 7, 'name': 'Ada Example', 'character': 'Captain'},
+                                           {'id': None, 'name': 'Bo Sample', 'character': '', 'photo': None}])
         for url in ('/artwork/poster?title=Nothing', '/artwork/details?title=Nothing', '/artwork/poster'):
             self.assertEqual((await self.client.get(url)).status, 404)
+
+    async def test_details_kept_without_a_cast_are_fetched_again(self):
+        self.tmdb.details['tv/4'] = {'name': 'Gone'}
+        await self.client.get('/artwork/details?title=Gone')
+        kept = self.artwork._details_file('tv/4')
+        old = json.loads(kept.read_text())
+        del old['cast']
+        kept.write_text(json.dumps(old))
+        self.tmdb.details['tv/4'] = {'name': 'Gone', 'aggregate_credits': {'cast': [{'name': 'Ada Example'}]}}
+        details = await (await self.client.get('/artwork/details?title=Gone')).json()
+        self.assertEqual([p['name'] for p in details['cast']], ['Ada Example'])
+
+    async def test_episode_links(self):
+        self.tmdb.details['tv/4'] = {'name': 'Gone', 'number_of_seasons': 2}
+        self.tmdb.details['tv/4/season/1'] = {'episodes': [
+            {'episode_number': 9, 'name': 'The Visit', 'still_path': '/v.jpg', 'guest_stars': [{'name': 'Ada Example'}],
+             'overview': 'A long lost cousin arrives and turns the whole household upside down for a week.'}]}
+        self.tmdb.details['tv/4/season/2'] = {'episodes': [
+            {'episode_number': 5, 'name': 'Sam\u2019s Day: Part 1', 'still_path': '/s.jpg'},
+            {'episode_number': 6, 'name': 'Another', 'still_path': '/a.jpg'}]}
+        show = 'https://www.themoviedb.org/tv/4/season/'
+
+        async def link(**episode):
+            answer = await self.client.get('/artwork/details', params={'title': 'Gone', **episode})
+            return (await answer.json()).get('episode_link')
+
+        # the title decides, whatever the numbers say, and is looked for in other seasons too
+        self.assertEqual(await link(season='2', episode='6', subtitle="Sam'sDay (1)"), show + '2/episode/5')
+        self.assertEqual(await link(season='2', episode='6', subtitle='The Visit'), show + '1/episode/9')
+        self.assertEqual(await link(subtitle='The Visit'), show + '1/episode/9')
+        # then the description
+        for said in ('Liz (guest star Ada Example) visits the family at home.',
+                     'A long-lost cousin arrives, and turns the household upside down for a week'):
+            self.assertEqual(await link(season='1', episode='1', description=said), show + '1/episode/9', said)
+        # then the numbers
+        self.assertEqual(await link(season='2', episode='6', subtitle='Unknown'), show + '2/episode/6')
+        self.assertEqual(await link(season='2', episode='5'), show + '2/episode/5')
+        for other in ({}, {'subtitle': 'Episode 5'}, {'season': '2', 'episode': '7'}, {'season': 'x', 'episode': '5'},
+                      {'season': '../1', 'episode': '9'}, {'description': 'Too short'}):
+            self.assertIsNone(await link(**other), other)
+
+        async def still(**episode):
+            return await self.client.get('/artwork/still', params={'title': 'Gone', **episode})
+
+        answer = await still(subtitle='The Visit')
+        self.assertEqual((answer.status, await answer.read()), (200, b'JPEGv.jpg'))
+        self.assertEqual((await still(season='2', episode='7')).status, 404)
+
+    async def test_an_actor_links_to_imdb_else_tmdb(self):
+        self.tmdb.details['person/7'] = {'imdb_id': 'nm0000007'}
+        self.tmdb.details['person/8'] = {'imdb_id': 'javascript:x'}
+
+        async def link(person):
+            return (await (await self.client.get('/artwork/person', params={'id': person})).json())['link']
+
+        self.assertEqual(await link('7'), 'https://www.imdb.com/name/nm0000007/')
+        self.assertEqual(await link('7'), 'https://www.imdb.com/name/nm0000007/')
+        for person in ('8', '9'):
+            self.assertEqual(await link(person), 'https://www.themoviedb.org/person/' + person)
+        self.assertEqual((await self.client.get('/artwork/person?id=../1')).status, 404)
 
     async def test_corrections(self):
         await self.guide.build()
@@ -195,7 +261,7 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
         self.guide.retrieve, self.guide.hours = {self.guide.source: FEED}.__getitem__, 6
         await self.guide.build()
         page = await (await self.client.get('/details')).text()
-        for text in ('Up to date', '6 hours', 'Given a poster instead', 'With a picture', 'feed.example.lan',
+        for text in ('Up to date', '6 hours', 'Given TMDB artwork instead', 'With a picture', 'feed.example.lan',
                      PUBLIC + '/guide.xml'):
             self.assertIn(text, page)
         self.assertNotIn('secret', page)

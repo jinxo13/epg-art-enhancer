@@ -117,7 +117,7 @@ class MatchingTests(unittest.TestCase):
             'tmdb': 'tv/82728', 'link': 'https://www.themoviedb.org/tv/82728', 'media': 'tv', 'name': 'Bluey',
             'year': '2018', 'tagline': '', 'overview': 'A blue heeler puppy.', 'genres': ['Animation', 'Kids'],
             'rating': 8.6, 'votes': 900, 'runtime': 7, 'seasons': 3, 'episodes': 154, 'networks': ['ABC Kids'],
-            'status': 'Returning Series', 'first_aired': '2018-10-01', 'last_aired': '2024-04-14'})
+            'status': 'Returning Series', 'first_aired': '2018-10-01', 'last_aired': '2024-04-14', 'cast': []})
         movie = summarise('movie/12113', {'title': 'Body of Lies', 'release_date': '2008-10-10', 'runtime': 128,
                                           'vote_average': 6.7, 'vote_count': 0, 'genres': [{'name': 'Thriller'}, {}],
                                           'number_of_seasons': 9, 'networks': [{'name': 'x'}]})

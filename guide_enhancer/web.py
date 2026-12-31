@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 from pathlib import Path
 from urllib.parse import parse_qsl
 
@@ -68,6 +69,27 @@ async def artwork_image(request: web.Request) -> web.StreamResponse:
     return web.FileResponse(file, headers={'Cache-Control': 'max-age=86400'})
 
 
+async def artwork_still(request: web.Request) -> web.StreamResponse:
+    """A picture from the episode itself (Artwork.still), or 404"""
+    artwork, title = request.app.get(ARTWORK), request.query.get('title', '')
+    if artwork is None or not title:
+        raise web.HTTPNotFound()
+    file = await artwork.still(title, request.query.get('season', ''), request.query.get('episode', ''),
+                               _hint(request, title), request.query.get('key', ''),
+                               request.query.get('subtitle', ''), request.query.get('description', ''))
+    if file is None:
+        raise web.HTTPNotFound()
+    return web.FileResponse(file, headers={'Cache-Control': 'max-age=86400'})
+
+
+async def artwork_person(request: web.Request) -> web.Response:
+    """Where to read about an actor (Artwork.person_link), by the id the details give, as JSON"""
+    artwork, person = request.app.get(ARTWORK), request.query.get('id', '')
+    if artwork is None or not re.fullmatch(r'[0-9]{1,10}', person):
+        raise web.HTTPNotFound()
+    return web.json_response({'link': await artwork.person_link(int(person))})
+
+
 async def artwork_details(request: web.Request) -> web.Response:
     """What TMDB says about a title's show or movie, as JSON (Artwork.details), or 404"""
     artwork, title = request.app.get(ARTWORK), request.query.get('title', '')
@@ -76,6 +98,13 @@ async def artwork_details(request: web.Request) -> web.Response:
         details = await artwork.details(title, _hint(request, title), request.query.get('key', ''))
     if details is None:
         raise web.HTTPNotFound()
+    link = await artwork.episode_link(details, *(request.query.get(name, '')
+                                                 for name in ('season', 'episode', 'subtitle', 'description')))
+    if link:
+        details = {**details, 'episode_link': link}
+    details = {**details, 'cast': [{'id': person['id'], 'name': person['name'], 'character': person['character'],
+                                    'photo': artwork.thumbnail(person['profile'])}
+                                   for person in details.get('cast') or []]}
     return web.json_response(details, headers={'Cache-Control': 'max-age=3600'})
 
 
@@ -156,7 +185,8 @@ def create_app(guide: Guide, artwork: Artwork | None, hours: float = 0) -> web.A
     app.add_routes([web.get('/guide.xml', guide_xml), web.get('/health', health),
                     web.get(DETAILS_PATH, details_page),
                     web.get('/artwork/{kind:poster|landscape}', artwork_image),
-                    web.get('/artwork/details', artwork_details)])
+                    web.get('/artwork/still', artwork_still),
+                    web.get('/artwork/details', artwork_details), web.get('/artwork/person', artwork_person)])
     if artwork is not None:
         app[ARTWORK] = artwork
         app.add_routes([web.get(ARTWORK_PATH, artwork_page), web.post(ARTWORK_PATH, artwork_change),

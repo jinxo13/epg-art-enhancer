@@ -23,6 +23,9 @@ class ArtworkError(Exception):
     """TMDB could not be asked, or refused (the message never holds the API key)"""
 
 
+CAST_SHOWN = 8
+
+
 def parse_reference(text: str) -> tuple[str, int] | None:
     """('tv' or 'movie', id) from a TMDB link (https://www.themoviedb.org/tv/1234-name) or 'tv/1234'"""
     match = REFERENCE.search(text or '')
@@ -45,6 +48,15 @@ def _show_parts(item: dict) -> dict:
             'networks': _names(item, 'networks')}
 
 
+def _cast(item: dict) -> list[dict]:
+    """The leading players, who they play and TMDB's path of their photo, from a show's aggregate_credits or a movie's credits"""
+    listed = (item.get('aggregate_credits') or item.get('credits') or {}).get('cast') or []
+    return [{'name': person['name'],
+             'character': person.get('character') or next((r.get('character') for r in person.get('roles') or []), '')
+             or '', 'profile': person.get('profile_path') or '', 'id': person.get('id')}
+            for person in listed if person.get('name')][:CAST_SHOWN]
+
+
 def summarise(reference: str, item: dict) -> dict:
     """The parts of TMDB's page for a show or movie ('tv/1234', 'movie/5678') that a guide shows"""
     media = reference.split('/', 1)[0]
@@ -57,6 +69,7 @@ def summarise(reference: str, item: dict) -> dict:
         'runtime': item.get('runtime') or run_times[0],
         **(_show_parts(item) if media == 'tv' else {'seasons': None, 'episodes': None, 'networks': []}),
         'status': item.get('status') or '',
+        'cast': _cast(item),
         'first_aired': item.get('first_air_date') or item.get('release_date') or '',
         'last_aired': item.get('last_air_date') or '',
     }

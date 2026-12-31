@@ -32,6 +32,7 @@ class FakeTmdb:
         app.router.add_get('/3/search/multi', self.search)
         app.router.add_get('/3/{media:tv|movie}/{id}', self.detail)
         app.router.add_get('/img/{size}/{name}', self.image)
+        app.router.add_get('/3/person/{id}/external_ids', self.person)
         app.router.add_get('/3/search/tv', self.search_shows)
         app.router.add_get('/3/tv/{id}/season/{season}', self.season)
         app.router.add_get('/tvmaze/search/shows', self.tvmaze)
@@ -66,6 +67,13 @@ class FakeTmdb:
         if item is None:
             raise web.HTTPNotFound()
         return web.json_response(item)
+
+    async def person(self, request: web.Request) -> web.Response:
+        self._check(request)
+        found = self.details.get('person/' + request.match_info['id'])
+        if found is None:
+            raise web.HTTPNotFound()
+        return web.json_response(found)
 
     async def image(self, request: web.Request) -> web.Response:
         self.downloads.append(f"{request.match_info['size']}/{request.match_info['name']}")

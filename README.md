@@ -5,7 +5,8 @@ artwork by title to other apps.
 
 - IPTV channels (numeric ids) are added as `iptv-<id>`, numbered 1000 plus the id, for a week ahead.
 - Titles such as "Name S3 Ep. 4" become "Name", with the season and episode in their own fields.
-- A feed picture that works is kept. A broken or missing one is replaced with the show's poster.
+- A feed picture that works is kept. A broken or missing one is replaced with the show's wide picture, or its
+  poster when there is no wide one.
 
 ## Matching
 
@@ -41,12 +42,16 @@ The first build looks up every title and takes several minutes; `/health` answer
 | `/guide.xml` | The finished guide |
 | `/health` | Counts from the last build, and its age |
 | `/artwork/poster?title=…`, `/artwork/landscape?title=…` | A picture, or 404 |
+| `/artwork/still?title=…&season=…&episode=…&subtitle=…&description=…` | A picture from that episode, or 404 |
 | `/artwork/details?title=…` | What TMDB says about the show or movie, as JSON |
+| `/artwork/person?id=…` | An actor's IMDb page (TMDB's if there is none), from a cast member's `id` |
 | `/artwork` | Correct wrong matches |
 | `/details` | The last build, artwork counts and addresses (a tab beside the artwork page) |
 
 The artwork requests also take `key` (which show of that name, as in the guide's picture links), `season` and
-`episode`. The corrections page has no login: keep the server on a private network.
+`episode`. Given an episode (`season`, `episode`, `subtitle`, `description`, any of them), the details have `episode_link` too
+when TMDB has it. It is found by its title, else its description (TMDB's overview or a guest star's name), else its
+numbers, as guides number some shows differently. The corrections page has no login: keep the server on a private network.
 
 ## Health
 

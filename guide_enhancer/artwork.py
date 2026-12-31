@@ -52,6 +52,7 @@ from guide_enhancer.tvmaze import TvMaze, TvMazeError
 logger = logging.getLogger(__name__)
 
 KINDS = {'poster': ('poster_path', 'w500'), 'landscape': ('backdrop_path', 'w780')}
+STILL_SIZE = 'w780'
 THUMBNAIL_SIZE = 'w154'  # posters shown on the artwork page's search results
 IMAGE_PATH = re.compile(r'/[A-Za-z0-9_-]+\.(?:jpg|jpeg|png|webp)')
 NOT_FOUND_RETRY_SECONDS = 30 * 86400  # look again for a title TMDB did not have
@@ -60,10 +61,43 @@ MATCHER = 4  # raised when matching improves: titles not found by an older match
 LIKELY_MATCH = 85  # a fuzzy score (0-100) this high needs no searches for shorter forms of the title
 PROOF_RETRY_SECONDS = 30 * 86400  # look again for clues proving a match that none had proved
 SAVE_EVERY = 50
+SEASONS_KEPT = 200
+SEASONS_SEARCHED = 40  # the most seasons looked through for an episode's title or description
+SHORTEST_DESCRIPTION = 40  # less than this is too little to compare
+SAME_DESCRIPTION = 85  # a likeness score (0-100)
+APOSTROPHES = re.compile('[\'\u2019]')
+NO_EPISODE_NAME = re.compile(r'(episode)?\d*')  # says nothing about which episode it is
 MEDIA_PREFERENCE = 3  # added to the score of a result of the kind the guide's details point to, for ordering
 DETAILS_MAX_AGE_SECONDS = 7 * 86400  # a show's details (seasons, rating) are fetched again after this long
 REFRESH_SECONDS = 30 * 86400  # how often a matched title's picture paths are read again
 REFRESH_EACH_BUILD = 100
+
+
+def _plain(name: str) -> str:
+    """An episode's title for comparing: "Zac's" may be written with either apostrophe, "Freefall" as "Free Fall" """
+    return ''.join(word for word in normalise(APOSTROPHES.sub('', name)).split() if word != 'part')
+
+
+def _told(episodes: list[dict], name: str, said: str, number: int | None, its_season: bool) -> dict | None:
+    """The episode with the guide's title, else the one its description is of: it reads much as TMDB's overview does,
+    or (within the guide's season) names a guest star of that episode alone. Of two with a title, the guide's number."""
+    titled = [e for e in episodes if name and e['name'] == name]
+    if titled:
+        return next((e for e in titled if e['number'] == number), titled[0])
+    if len(said) < SHORTEST_DESCRIPTION:
+        return None
+    alike = [e for e in episodes if len(e['overview']) >= SHORTEST_DESCRIPTION
+             and likeness(said, e['overview']) >= SAME_DESCRIPTION]
+    if alike:
+        return max(alike, key=lambda e: likeness(said, e['overview']))
+    guested = [e for e in episodes if its_season
+               and any(' ' in guest and f' {guest} ' in f' {said} ' for guest in e['guests'])]
+    return guested[0] if len(guested) == 1 else None
+
+
+def _whole(details: dict) -> bool:
+    """Whether kept details have all that is asked of TMDB now: the cast, with their ids and photos"""
+    return 'cast' in details and all('profile' in person and 'id' in person for person in details['cast'])
 
 
 class Artwork(Proof):
@@ -89,6 +123,8 @@ class Artwork(Proof):
         self._batch = False
         self._unsaved = 0
         self._seasons: dict[str, dict] = {}  # TMDB answers shared by the titles of one prepare
+        self._season_lists: dict[str, tuple[float, list]] = {}  # season: when asked for and its episodes
+        self._people: dict[int, str] = {}  # TMDB's person id: their page
         self._failures = 0  # titles TMDB or TVmaze could not answer about in the last prepare
         self._store.load()
 
@@ -178,14 +214,15 @@ class Artwork(Proof):
         file = self._details_file(reference)
         touch(file, self._clock)
         kept = self._read_details(file)
-        if kept and kept.get('tmdb') == reference and self._clock() - kept.get('fetched', 0) < DETAILS_MAX_AGE_SECONDS:
+        if kept and kept.get('tmdb') == reference and _whole(kept) and self._clock() - kept.get('fetched', 0) < DETAILS_MAX_AGE_SECONDS:
             return kept
         async with self._locks.setdefault('details:' + reference, asyncio.Lock()):
             again = self._read_details(file)
-            if again is not kept and again and self._clock() - again.get('fetched', 0) < DETAILS_MAX_AGE_SECONDS:
+            if again is not kept and again and _whole(again) and self._clock() - again.get('fetched', 0) < DETAILS_MAX_AGE_SECONDS:
                 return again  # another request fetched them meanwhile
             try:
-                item = await self._get(f'/{reference}', {})
+                item = await self._get(f'/{reference}', {'append_to_response': 'aggregate_credits' if reference.startswith('tv/')
+                                                        else 'credits'})
             except ArtworkError as error:
                 logger.info('Could not fetch the details of %s: %s', title, error)
                 return kept if kept and kept.get('tmdb') == reference else None
@@ -196,6 +233,94 @@ class Artwork(Proof):
             os.replace(temporary, file)
             self._details[reference] = details
             return details
+
+    async def episode_link(self, details: dict, season: str, episode: str, subtitle: str = '',
+                           description: str = '') -> str | None:
+        """TMDB's page for the episode of the show in details that the guide means (see _episode)"""
+        found = await self._episode(details, season, episode, subtitle, description)
+        return details['link'] + found[0] if found else None
+
+    async def still(self, title: str, season: str, episode: str, hint: Hint | None = None,
+                    key: str = '', subtitle: str = '', description: str = '') -> Path | None:
+        """The image file of TMDB's picture from an episode, found as episode_link does"""
+        details = await self.details(title, hint, key)
+        found = details and await self._episode(details, season, episode, subtitle, description)
+        if not found or not IMAGE_PATH.fullmatch(found[1]):
+            return None
+        mark = hashlib.sha256(found[1].encode()).hexdigest()[:8]
+        file = self._folder / f"{details['tmdb'].replace('/', '-')}-still-{mark}{Path(found[1]).suffix}"
+        touch(file, self._clock)
+        if not file.exists():
+            try:
+                await self._download(self._images + STILL_SIZE + found[1], file)
+            except ArtworkError as error:
+                logger.info('Could not fetch a still of %s: %s', title, error)
+                return None
+        return file
+
+    async def _episode(self, details: dict, season: str, episode: str, subtitle: str,
+                       description: str) -> tuple[str, str] | None:
+        """(the episode's address below the show's, its still's path) of the episode the guide means: the one with
+        its title, else its description, looking in its season first and then the others; failing both, the one with
+        its season and episode numbers. Guides number some shows differently from TMDB, so what an episode is called
+        and about says more than its number."""
+        reference = details.get('tmdb') or ''
+        if not reference.startswith('tv/'):
+            return None
+        season, episode = (int(n) if re.fullmatch(r'[0-9]{1,5}', n) else None for n in (season, episode))
+        name = _plain(subtitle)
+        if NO_EPISODE_NAME.fullmatch(name):
+            name = ''
+        said = normalise(description)
+        numbered = None
+        if season is not None and episode is not None:
+            listed = await self._season_episodes(reference, season)
+            numbered = next((e for e in listed if e['number'] == episode), None)
+        found, where = None, season
+        if name or len(said) >= SHORTEST_DESCRIPTION:
+            others = range(1, min(details.get('seasons') or 0, SEASONS_SEARCHED) + 1)
+            for where in dict.fromkeys(([] if season is None else [season]) + list(others)):
+                found = _told(await self._season_episodes(reference, where), name, said, episode, where == season)
+                if found:
+                    break
+        if not found:
+            found, where = numbered, season
+        return (f"/season/{where}/episode/{found['number']}", found['still']) if found else None
+
+    async def person_link(self, person: int) -> str:
+        """An actor's page on IMDb, or on TMDB when TMDB knows of none or cannot say"""
+        link = self._people.get(person)
+        if link:
+            return link
+        fallback = f'https://www.themoviedb.org/person/{person}'
+        try:
+            item = await self._get(f'/person/{person}/external_ids', {})
+        except ArtworkError as error:
+            logger.debug('No IMDb id for person %s: %s', person, error)
+            return fallback
+        imdb = str(item.get('imdb_id') or '')
+        link = f'https://www.imdb.com/name/{imdb}/' if re.fullmatch(r'nm[0-9]{1,10}', imdb) else fallback
+        self._people[person] = link
+        return link
+
+    async def _season_episodes(self, reference: str, season: int) -> list[dict]:
+        """A season's episodes, kept in memory for a day"""
+        path = f'/{reference}/season/{season}'
+        asked, episodes = self._season_lists.get(path, (None, []))
+        if asked is None or self._clock() - asked >= DETAILS_MAX_AGE_SECONDS:
+            try:
+                item = await self._get(path, {})
+            except ArtworkError as error:  # TMDB may have no such season
+                logger.debug('No season at %s: %s', path, error)
+                return []
+            episodes = [{'number': e.get('episode_number'), 'name': _plain(e.get('name') or ''),
+                         'overview': normalise(e.get('overview') or ''), 'still': e.get('still_path') or '',
+                         'guests': [normalise(g.get('name') or '') for g in e.get('guest_stars') or []]}
+                        for e in item.get('episodes') or []]
+            if len(self._season_lists) >= SEASONS_KEPT:
+                self._season_lists.clear()
+            self._season_lists[path] = (self._clock(), episodes)
+        return episodes
 
     def _details_file(self, reference: str) -> Path:
         return self._folder / f"{reference.replace('/', '-')}-details.json"

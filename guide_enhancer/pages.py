@@ -233,7 +233,7 @@ async def details_page(request: web.Request) -> web.Response:
     if 'build_seconds' in status:
         guide_rows.append(('Last build took', f'{status["build_seconds"]:,} seconds'))
     counts = [('channels', 'Channels'), ('programmes', 'Programmes'), ('without_picture', 'Without a working picture in the feed'),
-              ('filled', 'Given a poster instead'), ('numbered', 'Episode numbers moved out of titles'),
+              ('filled', 'Given TMDB artwork instead'), ('numbered', 'Episode numbers moved out of titles'),
               ('unclear', 'Pictures that could not be checked')]
     guide_rows += [(label, f'{status[name]:,}') for name, label in counts if name in status]
     sections = [('Guide', guide_rows)]

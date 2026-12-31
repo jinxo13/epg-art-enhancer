@@ -82,8 +82,8 @@ class Guide:
                 cached['iptv_problem'] = True
         return tree, feeds.number_episodes(tree)  # first, so that titles are matched by the series' name
 
-    def poster_url(self, programme: ET.Element) -> str | None:
-        """The address of a programme's poster here, or None if its title has none"""
+    def picture_url(self, programme: ET.Element) -> str | None:
+        """The address here of a programme's picture, wide if its title has one, else the poster; or None"""
         title = (programme.findtext('title') or '').strip()
         if not self.artwork or not title:
             return None
@@ -91,13 +91,16 @@ class Guide:
         if found and found.hint.skipped and (self.artwork.entry(title) or {}).get('source') != 'user':
             return None
         variant = self.artwork.variants(title).get(programme.get('channel', ''), '')
-        if not (self.artwork.lookup(title, variant) or {}).get('poster_path'):
+        entry = self.artwork.lookup(title, variant) or {}
+        kind = next((kind for kind, field in (('landscape', 'backdrop_path'), ('poster', 'poster_path'))
+                     if entry.get(field)), None)
+        if not kind:
             return None
         query = {'title': title, **({'key': variant} if variant else {})}
-        return f'{self.public_url}/artwork/poster?{urlencode(query)}'
+        return f'{self.public_url}/artwork/{kind}?{urlencode(query)}'
 
     def _finish(self, tree: ET.Element, numbered: int, extra: dict) -> None:
-        counts = dict(pictures.fill(tree, self.checker, self.poster_url), numbered=numbered)
+        counts = dict(pictures.fill(tree, self.checker, self.picture_url), numbered=numbered)
         data = ET.tostring(tree, encoding='utf-8', xml_declaration=True)
         if len(data) > feeds.MAX_XML:
             raise ValueError('The finished guide is too large')
