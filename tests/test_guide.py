@@ -1,4 +1,5 @@
 import asyncio
+import logging
 import tempfile
 import unittest
 import xml.etree.ElementTree as ET
@@ -6,12 +7,13 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from threading import Thread
 
-from aiohttp.test_utils import TestClient, TestServer
+from aiohttp import web
+from aiohttp.test_utils import TestClient, TestServer, make_mocked_request
 
 from guide_enhancer import feeds, pictures
 from guide_enhancer.__main__ import build_app
 from guide_enhancer.guide import Guide
-from guide_enhancer.web import create_app
+from guide_enhancer.web import RequestLog, create_app
 from tests.fakes import FakeTmdb, result
 
 PUBLIC = 'http://guide.example.lan'
@@ -205,6 +207,26 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
             await asyncio.sleep(0.01)
         task.cancel()
         self.assertTrue(self.guide.path.exists())
+
+
+class RequestLogTests(unittest.TestCase):
+    def line(self, path, remote='192.0.2.10', status=200):
+        request = make_mocked_request('GET', path, headers={'User-Agent': 'Player/1\tx'}).clone(remote=remote)
+        response = web.Response(status=status)
+        with self.assertLogs('requests', 'INFO') as logs:
+            RequestLog(logging.getLogger('requests'), '').log(request, response, 0.012)
+            logging.getLogger('requests').info('end')
+        return logs.output[:-1]
+
+    def test_one_line_a_request(self):
+        line, = self.line('/artwork/poster?title=Ghosts')
+        for text in ('192.0.2.10 GET /artwork/poster?title=Ghosts 200', '12 ms', "'Player/1\\tx'"):
+            self.assertIn(text, line)
+
+    def test_only_a_failed_health_check_of_its_own_is_logged(self):
+        self.assertEqual(self.line('/health', '127.0.0.1'), [])
+        self.assertTrue(self.line('/health', '127.0.0.1', 503))
+        self.assertTrue(self.line('/health'))
 
 
 class SettingsTests(unittest.TestCase):

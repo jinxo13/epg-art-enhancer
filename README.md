@@ -48,6 +48,11 @@ The first build looks up every title and takes several minutes; `/health` answer
 The artwork requests also take `key` (which show of that name, as in the guide's picture links), `season` and
 `episode`. The corrections page has no login: keep the server on a private network.
 
+## Logs
+
+`docker compose logs -f` shows each build, each match and each request: the caller's address, the request, the
+answer, its size, the time taken and the program that asked. `LOG_LEVEL=WARNING` keeps only problems.
+
 ## Tests
 
 ```bash

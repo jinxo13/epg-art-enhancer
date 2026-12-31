@@ -25,4 +25,4 @@ services:
     security_opt: ["no-new-privileges:true"]
     mem_limit: 768m
     logging:
-      options: {max-size: "5m", max-file: "2"}
+      options: {max-size: "10m", max-file: "5"}

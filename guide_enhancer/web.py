@@ -3,11 +3,13 @@ from __future__ import annotations
 
 import asyncio
 import html
+import logging
 import time
 from pathlib import Path
 from urllib.parse import parse_qsl, urlencode, urlsplit
 
 from aiohttp import web
+from aiohttp.abc import AbstractAccessLogger
 
 from guide_enhancer import __version__
 from guide_enhancer.artwork import Artwork, ArtworkError, Hint, normalise, tmdb_link
@@ -15,6 +17,7 @@ from guide_enhancer.feeds import DAY
 from guide_enhancer.guide import Guide
 from guide_enhancer.tvmaze import PICTURES as TVMAZE_PICTURES
 
+log = logging.getLogger(__name__)
 GUIDE = web.AppKey('guide', Guide)
 ARTWORK = web.AppKey('artwork', Artwork)
 ARTWORK_PAGE_ROWS = 100
@@ -25,6 +28,19 @@ ARTWORK_SEARCH_ROWS = 20
 ARTWORK_SCRIPT = Path(__file__).parent / 'static' / 'artwork.js'
 TMDB_NOTICE = ('This product uses the TMDB API but is not endorsed or certified by TMDB. '
                'Some pictures come from TVmaze (tvmaze.com).')
+
+
+# ---- the request log ----
+class RequestLog(AbstractAccessLogger):
+    """One line for each request: who asked, what for, the answer, its size, the time taken and the program"""
+
+    def log(self, request: web.BaseRequest, response: web.StreamResponse, time: float) -> None:
+        # The container's own health check, once a minute, is logged only when it fails
+        if request.path == '/health' and request.remote == '127.0.0.1' and response.status == 200:
+            return
+        self.logger.info('%s %s %s %d %d bytes %.0f ms %r', request.remote, request.method, request.path_qs,
+                         response.status, response.content_length or 0, time * 1000,  # body_length misses files
+                         request.headers.get('User-Agent', '')[:120])
 
 
 # ---- the guide ----
@@ -185,6 +201,7 @@ async def artwork_change(request: web.Request) -> web.StreamResponse:
         artwork.forget(title)
     else:
         raise web.HTTPBadRequest(text='Unknown action')
+    log.info('Correction for %r: %s %r', title, action, str(form.get('reference', '')))
     raise web.HTTPSeeOther(_address(shown))
 
 

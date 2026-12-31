@@ -12,7 +12,7 @@ from guide_enhancer import __version__
 from guide_enhancer.artwork import Artwork
 from guide_enhancer.feeds import NameCache
 from guide_enhancer.guide import Guide
-from guide_enhancer.web import create_app
+from guide_enhancer.web import RequestLog, create_app
 
 
 def build_app(env=os.environ) -> web.Application:
@@ -32,7 +32,8 @@ def main() -> None:
                         format='%(asctime)s %(levelname)s %(name)s: %(message)s')
     socket.getaddrinfo = NameCache(socket.getaddrinfo)
     logging.getLogger(__name__).info('guide-enhancer %s', __version__)
-    web.run_app(build_app(), port=int(os.environ.get('PORT') or 8080), access_log=None)
+    web.run_app(build_app(), port=int(os.environ.get('PORT') or 8080), access_log_class=RequestLog,
+                access_log=logging.getLogger('guide_enhancer.requests'))
 
 
 if __name__ == '__main__':
