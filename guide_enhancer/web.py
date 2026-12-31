@@ -47,12 +47,6 @@ async def health(request: web.Request) -> web.Response:
     return web.json_response(body, status=200 if body['healthy'] else 503)
 
 
-async def ready(request: web.Request) -> web.Response:
-    """Whether there is a guide to serve, however old: /health says whether it is a good one"""
-    there = request.app[GUIDE].path.exists()
-    return web.json_response({'ready': there}, status=200 if there else 503)
-
-
 # ---- artwork by title ----
 def _hint(request: web.Request, title: str) -> Hint | None:
     """What the guide says about a title, else what the request does"""
@@ -159,7 +153,7 @@ def create_app(guide: Guide, artwork: Artwork | None, hours: float = 0) -> web.A
     """hours: how often to rebuild the guide; 0 builds nothing (the caller does)"""
     app = web.Application(middlewares=[same_site])
     app[GUIDE] = guide
-    app.add_routes([web.get('/guide.xml', guide_xml), web.get('/health', health), web.get('/ready', ready),
+    app.add_routes([web.get('/guide.xml', guide_xml), web.get('/health', health),
                     web.get(DETAILS_PATH, details_page),
                     web.get('/artwork/{kind:poster|landscape}', artwork_image),
                     web.get('/artwork/details', artwork_details)])

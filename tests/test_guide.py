@@ -126,9 +126,7 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
     async def test_the_guide(self):
         self.assertEqual((await self.client.get('/guide.xml')).status, 503)
         self.assertEqual((await self.client.get('/health')).status, 503)
-        self.assertEqual((await self.client.get('/ready')).status, 503)
         await self.guide.build()
-        self.assertEqual(await (await self.client.get('/ready')).json(), {'ready': True})
         tree = ET.fromstring(await (await self.client.get('/guide.xml')).read())
         icons = {p.findtext('title'): i.get('src') if (i := p.find('icon')) is not None else None
                  for p in tree.findall('programme')}

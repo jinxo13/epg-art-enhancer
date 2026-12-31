@@ -243,7 +243,7 @@ async def details_page(request: web.Request) -> web.Response:
             ('Titles', f'{len(entries):,}'),
             ('With a picture', f'{sum(1 for e in entries if e.get("poster_path")):,}'),
             ('Your choices', f'{sum(1 for e in entries if e.get("source") == "user"):,}')]))
-    links = ['/guide.xml', '/health', '/ready']
+    links = ['/guide.xml', '/health']
     sections.append(('Addresses', [(path, f'<a href="{path}">{html.escape(guide.public_url + path)}</a>')
                                    for path in links]))
     feeds_read = [('Main guide', html.escape(_host(guide.source)))]
