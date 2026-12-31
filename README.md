@@ -43,6 +43,7 @@ The first build looks up every title and takes several minutes; `/health` answer
 | `/artwork/poster?title=…`, `/artwork/landscape?title=…` | A picture, or 404 |
 | `/artwork/details?title=…` | What TMDB says about the show or movie, as JSON |
 | `/artwork` | Correct wrong matches |
+| `/details` | The last build, artwork counts and addresses (a tab beside the artwork page) |
 
 The artwork requests also take `key` (which show of that name, as in the guide's picture links), `season` and
 `episode`. The corrections page has no login: keep the server on a private network.

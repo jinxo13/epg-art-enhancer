@@ -49,6 +49,11 @@ function resultItem(item, title, current, view) {
   if (item.overview) {
     about.append(element('p', shorten(item.overview)));
   }
+  const link = element('a', 'View on TMDB');
+  link.href = 'https://www.themoviedb.org/' + item.tmdb;
+  link.target = '_blank';
+  link.rel = 'noopener noreferrer';
+  about.append(link);
   li.append(about);
 
   if (item.tmdb === current) {

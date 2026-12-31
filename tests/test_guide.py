@@ -179,6 +179,20 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
                                           data={'title': 'Banana', 'action': 'none', 'view': 'letter=B&evil=1'})
         self.assertEqual(response.headers['Location'], '/artwork?letter=B')
 
+    async def test_details_tab(self):
+        page = await (await self.client.get('/details')).text()
+        self.assertIn('Still being built', page)
+        self.guide.source, self.guide.iptv = 'http://user:secret@feed.example.lan/x?token=abc', ''
+        self.guide.retrieve, self.guide.hours = {self.guide.source: FEED}.__getitem__, 6
+        await self.guide.build()
+        page = await (await self.client.get('/details')).text()
+        for text in ('Up to date', '6 hours', 'Given a poster instead', 'With a picture', 'feed.example.lan',
+                     PUBLIC + '/guide.xml'):
+            self.assertIn(text, page)
+        self.assertNotIn('secret', page)
+        self.assertNotIn('token', page)
+        self.assertIn('href="/details"', await (await self.client.get('/artwork')).text())
+
     async def test_the_loop_keeps_going_after_an_error(self):
         self.guide.source = 'missing'
         task = asyncio.create_task(self.guide.loop(1, retry_seconds=0.01))

@@ -25,6 +25,7 @@ class Guide:
         self.checker = pictures.Checker(folder / 'pictures.json', check)
         self.clues: dict[str, guide_clues.TitleClues] = {}
         self.status: dict = {}
+        self.hours: float = 0  # how often it is rebuilt
 
     def hint(self, title: str) -> Hint | None:
         found = self.clues.get(normalise(title))
@@ -77,6 +78,7 @@ class Guide:
         await asyncio.to_thread(self._finish, tree, numbered)
 
     async def loop(self, hours: float, retry_seconds: float = 600) -> None:
+        self.hours = hours
         while True:
             try:
                 await self.build()
