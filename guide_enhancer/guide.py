@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import time
 import xml.etree.ElementTree as ET
@@ -11,9 +12,13 @@ from urllib.parse import urlencode
 
 from guide_enhancer import clues as guide_clues
 from guide_enhancer import feeds, pictures
-from guide_enhancer.artwork import Artwork, Hint, normalise
+from guide_enhancer.artwork import Artwork
+from guide_enhancer.matching import Hint, normalise
 
 log = logging.getLogger(__name__)
+# the guide is unhealthy with less of the main feed than this still to come
+MIN_COVER_SECONDS = 3 * 3600
+MAX_GUIDE_AGE_SECONDS = 2 * feeds.DAY
 
 
 class Guide:
@@ -24,7 +29,9 @@ class Guide:
         self.public_url, self.artwork, self.retrieve = public_url.rstrip('/'), artwork, retrieve
         self.checker = pictures.Checker(folder / 'pictures.json', check)
         self.clues: dict[str, guide_clues.TitleClues] = {}
-        self.status: dict = {}
+        self.status_path = folder / 'status.json'
+        self.status: dict = self._last_status()
+        self._cached: dict[str, bool] = {}
         self.hours: float = 0  # how often it is rebuilt
 
     def hint(self, title: str) -> Hint | None:
@@ -37,13 +44,42 @@ class Guide:
         except OSError:
             return None
 
+    def _last_status(self) -> dict:
+        try:
+            status = json.loads(self.status_path.read_text())
+        except (OSError, ValueError):
+            return {}
+        return status if isinstance(status, dict) else {}
+
+    def health(self) -> dict:
+        """The last build's counts, with how fresh the guide and its feed are. Unhealthy: no recent guide, or
+        hardly any listings still to come. Degraded: built, but without something it should have had."""
+        now, age = time.time(), self.age()
+        covered = self.status.get('covered_until')
+        try:
+            source_age = int(now - (self.folder / 'source.xml').stat().st_mtime)  # written only when read anew
+        except OSError:
+            source_age = None
+        healthy = (age is not None and age < MAX_GUIDE_AGE_SECONDS
+                   and (covered is None or covered - now > MIN_COVER_SECONDS))
+        degraded = any(self.status.get(k) for k in ('using_cached_source', 'iptv_problem', 'artwork_problem'))
+        return dict(self.status, healthy=healthy, degraded=degraded, age_seconds=None if age is None else int(age),
+                    source_age_seconds=source_age,
+                    future_coverage_hours=None if covered is None else max(0, int((covered - now) // 3600)))
+
     def _merge(self) -> tuple[ET.Element, int]:
-        tree = feeds.read(self.source, self.folder / 'source.xml', self.retrieve)
+        cached = self._cached = {'using_cached_source': False, 'iptv_problem': False}
+        tree = feeds.read(self.source, self.folder / 'source.xml', self.retrieve,
+                          lambda: cached.update(using_cached_source=True))
+        self._covered = feeds.covered_until(tree)  # of the main feed alone
         if self.iptv:
             try:
-                feeds.add_iptv(tree, feeds.read(self.iptv, self.folder / 'iptv.xml', self.retrieve), time.time())
+                iptv = feeds.read(self.iptv, self.folder / 'iptv.xml', self.retrieve,
+                                  lambda: cached.update(iptv_problem=True))
+                feeds.add_iptv(tree, iptv, time.time())
             except (OSError, ValueError, ET.ParseError) as error:  # the main guide still goes out
                 log.warning('No IPTV listings: %s: %s', type(error).__name__, error)
+                cached['iptv_problem'] = True
         return tree, feeds.number_episodes(tree)  # first, so that titles are matched by the series' name
 
     def poster_url(self, programme: ET.Element) -> str | None:
@@ -60,22 +96,32 @@ class Guide:
         query = {'title': title, **({'key': variant} if variant else {})}
         return f'{self.public_url}/artwork/poster?{urlencode(query)}'
 
-    def _finish(self, tree: ET.Element, numbered: int) -> None:
+    def _finish(self, tree: ET.Element, numbered: int, extra: dict) -> None:
         counts = dict(pictures.fill(tree, self.checker, self.poster_url), numbered=numbered)
         data = ET.tostring(tree, encoding='utf-8', xml_declaration=True)
         if len(data) > feeds.MAX_XML:
             raise ValueError('The finished guide is too large')
         feeds.write(self.path, data)
         self.checker.save()
-        self.status = dict(counts, built=int(time.time()))
+        self.status = dict(counts, channels=len(tree.findall('channel')), built=int(time.time()),
+                           covered_until=self._covered, **self._cached, **extra)
+        feeds.write(self.status_path, json.dumps(self.status).encode())
         log.info('Guide built: %s', counts)
 
     async def build(self) -> None:
+        started = time.monotonic()
         tree, numbered = await asyncio.to_thread(self._merge)
         self.clues = guide_clues.read(tree.findall('programme'))
+        extra: dict = {'artwork_problem': False}
         if self.artwork:
-            await self.artwork.prepare(self.clues)
-        await asyncio.to_thread(self._finish, tree, numbered)
+            try:
+                await self.artwork.prepare(self.clues)
+            except Exception:  # posters are extra: the guide goes out with the matches there are
+                log.warning('Artwork could not be prepared', exc_info=True)
+                extra['artwork_problem'] = True
+            extra.update(self.artwork.counts())
+        extra['build_seconds'] = round(time.monotonic() - started)
+        await asyncio.to_thread(self._finish, tree, numbered, extra)
 
     async def loop(self, hours: float, retry_seconds: float = 600) -> None:
         self.hours = hours

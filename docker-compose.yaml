@@ -11,6 +11,9 @@ services:
       PUBLIC_URL: ${PUBLIC_URL:?Set PUBLIC_URL in .env}
       TMDB_API_KEY: ${TMDB_API_KEY:-}
       HOURS: ${HOURS:-6}
+      KEEP_MATCH_DAYS: ${KEEP_MATCH_DAYS:-180}
+      KEEP_MISS_DAYS: ${KEEP_MISS_DAYS:-7}
+      KEEP_FILE_DAYS: ${KEEP_FILE_DAYS:-90}
       TZ: ${TZ:-UTC}
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
     # The corrections page has no login: publish it on a LAN address only

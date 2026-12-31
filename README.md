@@ -48,6 +48,18 @@ The first build looks up every title and takes several minutes; `/health` answer
 The artwork requests also take `key` (which show of that name, as in the guide's picture links), `season` and
 `episode`. The corrections page has no login: keep the server on a private network.
 
+## Health
+
+`/health` answers 503 when the guide is more than two days old, or has less than three hours of the main feed's
+listings still to come. `degraded` is true when a build had to do without something: a feed (the last copy of the
+main one is used) or the artwork. It also gives the age of the guide and of the main feed, and counts.
+
+## Housekeeping
+
+After each build, matches unused for 180 days, unmatched titles unused for 7 and pictures unused for 90 are
+deleted (`KEEP_MATCH_DAYS`, `KEEP_MISS_DAYS`, `KEEP_FILE_DAYS`); they are looked up or fetched again if wanted.
+Your own choices are never deleted. A matched show's picture is checked for changes monthly.
+
 ## Logs
 
 `docker compose logs -f` shows each build, each match and each request: the caller's address, the request, the
@@ -58,5 +70,7 @@ answer, its size, the time taken and the program that asked. `LOG_LEVEL=WARNING`
 ```bash
 python3 -m unittest
 ```
+
+`.forgejo/workflows/ci.yml` runs them, Ruff and a container build on each push, given a Forgejo Actions runner.
 
 This product uses the TMDB API but is not endorsed or certified by TMDB. TVmaze data is licensed CC BY-SA.

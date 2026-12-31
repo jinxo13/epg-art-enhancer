@@ -3,22 +3,9 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from guide_enhancer.artwork import (
-    DETAILS_MAX_AGE_SECONDS,
-    ERROR_RETRY_SECONDS,
-    NOT_FOUND_RETRY_SECONDS,
-    ArtworkError,
-    Hint,
-    choose,
-    likeness,
-    loose,
-    normalise,
-    parse_reference,
-    shorter_queries,
-    summarise,
-    tmdb_link,
-    without_prefix,
-)
+from guide_enhancer.artwork import DETAILS_MAX_AGE_SECONDS, ERROR_RETRY_SECONDS, NOT_FOUND_RETRY_SECONDS
+from guide_enhancer.matching import Hint, choose, likeness, loose, normalise, shorter_queries, without_prefix
+from guide_enhancer.tmdb import ArtworkError, parse_reference, summarise, tmdb_link
 from tests.fakes import KEY, TOKEN, FakeTmdb, result
 
 SHOW_DETAILS = {'id': 82728, 'name': 'Bluey', 'first_air_date': '2018-10-01', 'last_air_date': '2024-04-14',
@@ -164,7 +151,7 @@ class ArtworkTests(unittest.IsolatedAsyncioTestCase):
         self.tmdb.results['Bluey'] = [result('tv', 82728, 'Bluey')]
         poster = await self.art.image('Bluey', 'poster', Hint(episodic=True))
         self.assertEqual(poster.read_bytes(), b'JPEGp.jpg')
-        self.assertEqual(poster.name, 'tv-82728-poster.jpg')
+        self.assertRegex(poster.name, r'^tv-82728-poster-[0-9a-f]{8}\.jpg$')
         landscape = await self.art.image('BLUEY!', 'landscape')
         self.assertEqual(landscape.read_bytes(), b'JPEGb.jpg')
         await self.art.image('Bluey', 'poster')
@@ -237,7 +224,7 @@ class ArtworkTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(await self.art.image('Rocketman', 'poster'))  # a choice of the user's never expires
         self.art.forget('Rocketman')
         self.assertIsNone(self.art.entry('Rocketman'))
-        self.assertEqual((await self.art.image('Rocketman', 'poster')).name, 'tv-1-poster.jpg')
+        self.assertRegex((await self.art.image('Rocketman', 'poster')).name, r'^tv-1-poster-')
         self.assertEqual(len(self.tmdb.searches), 2)
         with self.assertRaises(ArtworkError):
             await self.art.set_match('Rocketman', 'not a link')
@@ -293,7 +280,7 @@ class ArtworkTests(unittest.IsolatedAsyncioTestCase):
     async def test_unreadable_index_is_ignored(self):
         self.path.mkdir(parents=True, exist_ok=True)
         (self.path / 'index.json').write_text('{not json')
-        with self.assertLogs('guide_enhancer.artwork', 'WARNING'):
+        with self.assertLogs('guide_enhancer.cache', 'WARNING'):
             art = self.tmdb.artwork(self.path)
         self.assertEqual(art.entries(), [])
 

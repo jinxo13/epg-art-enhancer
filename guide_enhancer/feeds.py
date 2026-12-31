@@ -9,12 +9,14 @@ import time
 import urllib.request
 import xml.etree.ElementTree as ET
 from collections.abc import Callable
+from datetime import datetime
 from pathlib import Path
 
 MAX_XML = 30 * 1024 * 1024  # some players refuse more than 32 MiB
 DAY = 86400
 USER_AGENT = 'guide-enhancer'
 IPTV_NUMBERS = 1000  # IPTV channels are numbered 1000 plus their own number
+IPTV_PAST_SECONDS = 2 * 3600  # how long a finished IPTV programme stays listed
 # titles that end with the episode: "Name S3 Ep. 4" or "Name: Season 3 Episode 4"
 NUMBERED = (re.compile(r' S(\d{1,4}) Ep\. (\d{1,5})$'), re.compile(r': Season (\d{1,4}) Episode (\d{1,5})$'))
 # XMLTV elements that come after episode-num
@@ -66,8 +68,9 @@ def parse(data: bytes) -> ET.Element:
     return tree
 
 
-def read(url: str, copy: Path, retrieve: Callable[[str], bytes] = fetch) -> ET.Element:
-    """The feed, or its last good copy if it can't be read or has shrunk to a fragment"""
+def read(url: str, copy: Path, retrieve: Callable[[str], bytes] = fetch,
+         fell_back: Callable[[], None] = lambda: None) -> ET.Element:
+    """The feed, or its last good copy (fell_back is then called) if it can't be read or has shrunk to a fragment"""
     old = copy.read_bytes() if copy.exists() else b''
     try:
         data = retrieve(url)
@@ -80,6 +83,7 @@ def read(url: str, copy: Path, retrieve: Callable[[str], bytes] = fetch) -> ET.E
         if not old:
             raise
         log.warning('Using the last copy of %s: %s: %s', copy.name, type(error).__name__, error)
+        fell_back()
         return parse(old)
 
 
@@ -94,12 +98,13 @@ def number_episodes(tree: ET.Element) -> int:
             continue
         title.text = text[:found.start()]
         numbered += 1
-        if programme.find('episode-num') is not None:
-            continue
+        systems = {e.get('system') for e in programme.findall('episode-num')}  # other numberings are kept
         season, episode = int(found[1]), int(found[2])
         at = next((i for i, child in enumerate(programme) if child.tag in AFTER_NUMBER), len(programme))
         for system, value in (('xmltv_ns', f"{season - 1 if season else ''}.{episode - 1 if episode else ''}."),
                               ('onscreen', f'S{season}E{episode}')):
+            if system in systems:
+                continue
             element = ET.Element('episode-num', system=system)
             element.text = value
             programme.insert(at, element)
@@ -107,15 +112,40 @@ def number_episodes(tree: ET.Element) -> int:
     return numbered
 
 
+def when(text: str) -> float | None:
+    """An XMLTV time ('20300101093000 +1000', without a zone UTC) as seconds since 1970, or None"""
+    for layout, value in (('%Y%m%d%H%M%S %z', text), ('%Y%m%d%H%M%S %z', text[:14] + ' +0000')):
+        try:
+            return datetime.strptime(value, layout).timestamp()
+        except ValueError:
+            continue
+    return None
+
+
+def covered_until(tree: ET.Element) -> float | None:
+    """When the last programme of a guide ends (or starts, if no end is given)"""
+    times = (when(p.get('stop') or p.get('start') or '') for p in tree.findall('programme'))
+    return max((t for t in times if t is not None), default=None)
+
+
 def add_iptv(tree: ET.Element, iptv: ET.Element, now: float) -> None:
-    """Add a week of the IPTV listings, numbered as on the PVR so that it pairs them by number"""
-    last = time.strftime('%Y%m%d%H%M%S', time.gmtime(now + 7 * DAY))
-    programmes = [p for p in iptv.findall('programme') if p.get('start', '') < last]  # its times are UTC
+    """Add the IPTV listings from just finished to a week ahead, numbered as on the PVR so that it pairs them by
+    number. Only programmes of a channel the feed declares are taken."""
+    taken = {c.get('id') for c in tree.findall('channel')}
+    names = {c.get('id', ''): c for c in iptv.findall('channel')}
+    programmes = []
+    for programme in iptv.findall('programme'):
+        key = programme.get('channel') or ''
+        start = when(programme.get('start') or '')
+        if key not in names or not key.isdigit() or 'iptv-' + key in taken or start is None:
+            continue
+        stop = when(programme.get('stop') or '') or start + DAY
+        if start < now + 7 * DAY and stop > now - IPTV_PAST_SECONDS:
+            programmes.append(programme)
     listed = {p.get('channel') for p in programmes}
     at = len(tree.findall('channel'))
-    for channel in iptv.findall('channel'):
-        key = channel.get('id', '')
-        if key not in listed or not key.isdigit():
+    for key, channel in names.items():
+        if key not in listed:
             continue
         entry = ET.Element('channel', id='iptv-' + key)
         ET.SubElement(entry, 'display-name').text = (channel.findtext('display-name') or key) + ' IPTV'
@@ -123,6 +153,5 @@ def add_iptv(tree: ET.Element, iptv: ET.Element, now: float) -> None:
         tree.insert(at, entry)
         at += 1
     for programme in programmes:
-        if (programme.get('channel') or '').isdigit():
-            programme.set('channel', 'iptv-' + programme.get('channel'))
-            tree.append(programme)
+        programme.set('channel', 'iptv-' + programme.get('channel'))
+        tree.append(programme)

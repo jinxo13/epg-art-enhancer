@@ -4,27 +4,57 @@ from __future__ import annotations
 import logging
 import os
 import socket
+import tempfile
 from pathlib import Path
 
 from aiohttp import web
 
 from guide_enhancer import __version__
 from guide_enhancer.artwork import Artwork
+from guide_enhancer.cache import Retention
 from guide_enhancer.feeds import NameCache
 from guide_enhancer.guide import Guide
 from guide_enhancer.web import RequestLog, create_app
 
 
+def _number(env, name: str, default: float, low: float, high: float) -> float:
+    text = (env.get(name) or '').strip()
+    try:
+        value = float(text) if text else default
+    except ValueError:
+        value = float('nan')
+    if not low <= value <= high:  # also true of 'nan'
+        raise SystemExit(f'{name} must be a number from {low:g} to {high:g}, not {text!r}')
+    return value
+
+
+def _address(env, name: str, required: bool = True) -> str:
+    value = (env.get(name) or '').strip()
+    if not value and not required:
+        return ''
+    if not value.startswith(('http://', 'https://')):
+        raise SystemExit(f'Set {name} to an http or https address')
+    return value
+
+
 def build_app(env=os.environ) -> web.Application:
-    for name in ('SOURCE_URL', 'PUBLIC_URL'):
-        if not env.get(name, '').strip():
-            raise SystemExit(f'Set {name}')
-    folder = Path(env.get('DATA_DIR', 'data'))
-    key = env.get('TMDB_API_KEY', '').strip()
-    artwork = Artwork(key, folder / 'artwork') if key else None
-    guide = Guide(folder, env['SOURCE_URL'].strip(), env['PUBLIC_URL'].strip(), artwork,
-                  iptv=env.get('IPTV_URL', '').strip())
-    return create_app(guide, artwork, float(env.get('HOURS') or 6))
+    """The application the settings describe; SystemExit says which setting is wrong"""
+    source, public = _address(env, 'SOURCE_URL'), _address(env, 'PUBLIC_URL')
+    iptv = _address(env, 'IPTV_URL', required=False)
+    hours = _number(env, 'HOURS', 6, 0.1, 168)
+    retention = Retention(matches=int(_number(env, 'KEEP_MATCH_DAYS', 180, 1, 3650)),
+                          misses=int(_number(env, 'KEEP_MISS_DAYS', 7, 1, 3650)),
+                          files=int(_number(env, 'KEEP_FILE_DAYS', 90, 1, 3650)))
+    folder = Path(env.get('DATA_DIR') or 'data')
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryFile(dir=folder):
+            pass
+    except OSError as error:
+        raise SystemExit(f'DATA_DIR {folder} cannot be written: {error}') from None
+    key = (env.get('TMDB_API_KEY') or '').strip()
+    artwork = Artwork(key, folder / 'artwork', retention=retention) if key else None
+    return create_app(Guide(folder, source, public, artwork, iptv=iptv), artwork, hours)
 
 
 def main() -> None:
@@ -32,7 +62,7 @@ def main() -> None:
                         format='%(asctime)s %(levelname)s %(name)s: %(message)s')
     socket.getaddrinfo = NameCache(socket.getaddrinfo)
     logging.getLogger(__name__).info('guide-enhancer %s', __version__)
-    web.run_app(build_app(), port=int(os.environ.get('PORT') or 8080), access_log_class=RequestLog,
+    web.run_app(build_app(), port=int(_number(os.environ, 'PORT', 8080, 1, 65535)), access_log_class=RequestLog,
                 access_log=logging.getLogger('guide_enhancer.requests'))
 
 

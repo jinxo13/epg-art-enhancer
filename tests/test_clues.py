@@ -4,7 +4,9 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 from guide_enhancer import clues
-from guide_enhancer.artwork import PROOF_RETRY_SECONDS, clean_title, tmdb_link
+from guide_enhancer.artwork import PROOF_RETRY_SECONDS
+from guide_enhancer.matching import clean_title
+from guide_enhancer.tmdb import tmdb_link
 from tests.fakes import FakeTmdb, result
 
 

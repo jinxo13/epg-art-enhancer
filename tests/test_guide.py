@@ -1,6 +1,7 @@
 import asyncio
 import logging
 import tempfile
+import time
 import unittest
 import xml.etree.ElementTree as ET
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -17,14 +18,20 @@ from guide_enhancer.web import RequestLog, create_app
 from tests.fakes import FakeTmdb, result
 
 PUBLIC = 'http://guide.example.lan'
+
+
+def soon(hours):
+    return time.strftime('%Y%m%d%H%M%S', time.gmtime(time.time() + hours * 3600))
+
+
 FEED = b'''<tv><channel id="a"><display-name>A</display-name></channel>
 <programme channel="a" start="1" stop="2"><title>Good</title><icon src="http://x/good"/></programme>
 <programme channel="a" start="2" stop="3"><title>Gone S2 Ep. 3</title><icon src="http://x/gone"/></programme>
 <programme channel="a" start="3" stop="4"><title>Unlisted</title><icon src="http://x/gone"/></programme>
 <programme channel="a" start="4" stop="5"><title>Unsure</title><icon src="http://x/timeout"/></programme>
 <programme channel="a" start="5" stop="6"><title>Bare</title><desc>d</desc></programme></tv>'''
-IPTV = b'''<tv><channel id="7"><display-name>Seven</display-name></channel><channel id="x"/>
-<programme channel="7" start="19700101000000 +0000" stop="19700101010000 +0000"><title>Extra</title></programme></tv>'''
+IPTV = '''<tv><channel id="7"><display-name>Seven</display-name></channel><channel id="x"/>
+<programme channel="7" start="{START} +0000" stop="{STOP} +0000"><title>Extra</title></programme></tv>'''.replace('{START}', soon(1)).replace('{STOP}', soon(2)).encode()
 ANSWERS = {'http://x/good': True, 'http://x/gone': False, 'http://x/timeout': None}
 
 
@@ -230,12 +237,24 @@ class RequestLogTests(unittest.TestCase):
 
 
 class SettingsTests(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.settings = {'SOURCE_URL': 'http://x', 'PUBLIC_URL': PUBLIC, 'DATA_DIR': folder.name}
+
     def test_addresses_are_needed(self):
         with self.assertRaises(SystemExit):
             build_app({})
 
+    def test_wrong_settings_are_named(self):
+        for name, value in (('HOURS', '-1'), ('HOURS', '0'), ('HOURS', 'nan'), ('HOURS', 'often'),
+                            ('PUBLIC_URL', 'guide'), ('IPTV_URL', 'x'), ('KEEP_MISS_DAYS', '0'),
+                            ('DATA_DIR', '/dev/null/x')):
+            with self.subTest(name=name, value=value), self.assertRaisesRegex(SystemExit, name):
+                build_app({**self.settings, name: value})
+
     def test_without_a_key_there_is_no_artwork(self):
-        app = build_app({'SOURCE_URL': 'http://x', 'PUBLIC_URL': PUBLIC, 'HOURS': '1'})
+        app = build_app({**self.settings, 'HOURS': '1'})
         self.assertNotIn('/artwork', {r.canonical for r in app.router.resources()})
 
 

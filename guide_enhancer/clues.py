@@ -11,7 +11,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass, field
 from datetime import datetime
 
-from guide_enhancer.artwork import SHOPPING, SKIP_GENRES, Hint, clean_title, normalise
+from guide_enhancer.matching import SHOPPING, SKIP_GENRES, Hint, clean_title, normalise
 
 EPISODES_KEPT = 4  # per channel: enough to prove a show without asking TMDB about every season
 MAX_SEASON = 1900  # feeds number some daily programmes by year
@@ -59,11 +59,12 @@ class TitleClues:
 
     @property
     def signature(self) -> str:
-        """Changes when there is new evidence, so that a title is looked at again"""
-        evidence = sorted({(e.season, e.subtitle, e.air_date) for c in self.channels.values() for e in c.episodes})
-        years = sorted({y for c in self.channels.values() for y in c.years})
-        words = sorted({w for c in self.channels.values() for w in c.words})
-        return hashlib.sha256(repr((evidence[:12], years, words[:40], sorted(self.tmdb_ids))).encode()).hexdigest()[:16]
+        """Changes when there is new evidence, so that a title is looked at again: what each channel says, and which
+        channels show it most"""
+        evidence = [(name, c.numbered, sorted((e.season, e.number, e.subtitle, e.air_date) for e in c.episodes),
+                     sorted(c.years), sorted(c.words)) for name, c in sorted(self.channels.items())]
+        busiest = sorted(self.channels, key=lambda name: (-self.channels[name].count, name))[:1]
+        return hashlib.sha256(repr((evidence, busiest, sorted(self.tmdb_ids))).encode()).hexdigest()[:16]
 
 
 def content_words(text: str) -> set[str]:

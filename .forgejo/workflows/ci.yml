@@ -1,0 +1,32 @@
+# Tests, lint and a container build on every push. Needs a Forgejo Actions runner with the "docker" label.
+name: ci
+on: [push, pull_request]
+
+jobs:
+  test:
+    runs-on: docker
+    container: python:3.12
+    steps:
+      - name: Check out
+        run: |
+          git init -q .
+          git fetch -q --depth 1 "${{ github.server_url }}/${{ github.repository }}.git" "${{ github.sha }}"
+          git checkout -q FETCH_HEAD
+      - name: Install
+        run: pip install --quiet . ruff coverage
+      - name: Lint
+        run: ruff check .
+      - name: Test
+        run: coverage run -m unittest && coverage report
+
+  image:
+    runs-on: docker
+    needs: test
+    steps:
+      - name: Check out
+        run: |
+          git init -q .
+          git fetch -q --depth 1 "${{ github.server_url }}/${{ github.repository }}.git" "${{ github.sha }}"
+          git checkout -q FETCH_HEAD
+      - name: Build the container
+        run: docker build .
