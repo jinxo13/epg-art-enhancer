@@ -1,0 +1,56 @@
+# guide-enhancer
+
+Makes one XMLTV guide from a main feed and an optional IPTV feed, with pictures that work, and serves show
+artwork by title to other apps.
+
+- IPTV channels (numeric ids) are added as `iptv-<id>`, numbered 1000 plus the id, for a week ahead.
+- Titles such as "Name S3 Ep. 4" become "Name", with the season and episode in their own fields.
+- A feed picture that works is kept. A broken or missing one is replaced with the show's poster.
+
+## Matching
+
+Titles are looked up on [TMDB](https://www.themoviedb.org/) by name. The guide then gets a say:
+
+1. A correction made on the `/artwork` page always wins.
+2. An episode title or first air date found in a show's season, a film's year, or the feed's own TMDB id
+   (if it gives it to one title only) proves a match.
+3. Without proof, where several share a name, a description that clearly fits one overview picks it.
+4. A film is dropped for numbered episodes. A show without any of the guide's seasons gives way to one of the
+   same name that has them.
+5. A series TMDB has no picture of is looked up on [TVmaze](https://www.tvmaze.com/).
+
+News, sport and shopping programmes get no artwork. Two channels showing different shows with one name each
+get their own picture.
+
+## Run
+
+```bash
+cp .env.example .env
+```
+
+Fill in `.env`, then:
+
+```bash
+docker compose up -d --build
+```
+
+The first build looks up every title and takes several minutes; `/health` answers 503 until it is done.
+
+| Request | Answer |
+|---|---|
+| `/guide.xml` | The finished guide |
+| `/health` | Counts from the last build, and its age |
+| `/artwork/poster?title=…`, `/artwork/landscape?title=…` | A picture, or 404 |
+| `/artwork/details?title=…` | What TMDB says about the show or movie, as JSON |
+| `/artwork` | Correct wrong matches |
+
+The artwork requests also take `key` (which show of that name, as in the guide's picture links), `season` and
+`episode`. The corrections page has no login: keep the server on a private network.
+
+## Tests
+
+```bash
+python3 -m unittest
+```
+
+This product uses the TMDB API but is not endorsed or certified by TMDB. TVmaze data is licensed CC BY-SA.

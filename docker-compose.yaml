@@ -1,0 +1,28 @@
+services:
+  guide-enhancer:
+    build: .
+    image: local/guide-enhancer:latest
+    container_name: guide-enhancer
+    restart: unless-stopped
+    user: "${PUID:-1000}:${PGID:-1000}"
+    environment:
+      SOURCE_URL: ${SOURCE_URL:?Set SOURCE_URL in .env}
+      IPTV_URL: ${IPTV_URL:-}
+      PUBLIC_URL: ${PUBLIC_URL:?Set PUBLIC_URL in .env}
+      TMDB_API_KEY: ${TMDB_API_KEY:-}
+      HOURS: ${HOURS:-6}
+      TZ: ${TZ:-UTC}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+    # The corrections page has no login: publish it on a LAN address only
+    ports:
+      - "${BIND_ADDRESS:?Set BIND_ADDRESS in .env}:${HOST_PORT:-5006}:8080"
+    volumes:
+      - ${DATA_PATH:-./data}:/data
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 768m
+    logging:
+      options: {max-size: "5m", max-file: "2"}

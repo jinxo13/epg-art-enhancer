@@ -1,0 +1,13 @@
+.env
+data/
+__pycache__/
+*.pyc
+.venv/
+.coverage
+coverage.xml
+*.egg-info/
+build/
+dist/
+# Local notes: never pushed
+docs/local/
+docker-compose.override.yaml
