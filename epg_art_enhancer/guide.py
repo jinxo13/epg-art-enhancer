@@ -54,6 +54,8 @@ class Guide:
     def health(self) -> dict:
         """The last build's counts, with how fresh the guide and its feed are. Unhealthy: no recent guide, or
         hardly any listings still to come. Degraded: built, but without something it should have had."""
+        if not self.source:  # artwork only: there is no guide to go stale
+            return {'healthy': True, 'degraded': False, 'guide': False, **(self.artwork.counts() if self.artwork else {})}
         now, age = time.time(), self.age()
         covered = self.status.get('covered_until')
         try:
@@ -112,6 +114,10 @@ class Guide:
         log.info('Guide built: %s', counts)
 
     async def build(self) -> None:
+        if not self.source:
+            if self.artwork:
+                await self.artwork.prepare({})  # still clears out matches and pictures long unused
+            return
         started = time.monotonic()
         tree, numbered = await asyncio.to_thread(self._merge)
         self.clues = guide_clues.read(tree.findall('programme'))
@@ -132,7 +138,7 @@ class Guide:
             try:
                 await self.build()
                 # try again soon if many pictures could not be checked, for example while a site is down
-                wait = retry_seconds if self.status['unclear'] > 20 else hours * 3600
+                wait = retry_seconds if self.status.get('unclear', 0) > 20 else hours * 3600
             except Exception:  # keep serving the last good guide
                 log.warning('Guide not rebuilt, trying again in %d seconds', retry_seconds, exc_info=True)
                 wait = retry_seconds

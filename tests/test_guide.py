@@ -302,15 +302,23 @@ class RequestLogTests(unittest.TestCase):
         self.assertTrue(self.line('/health'))
 
 
-class SettingsTests(unittest.TestCase):
+class SettingsTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.settings = {'SOURCE_URL': 'http://x', 'PUBLIC_URL': PUBLIC, 'DATA_DIR': folder.name}
 
-    def test_addresses_are_needed(self):
-        with self.assertRaises(SystemExit):
-            build_app({})
+    def test_a_guide_needs_a_public_address(self):
+        with self.assertRaisesRegex(SystemExit, 'PUBLIC_URL'):
+            build_app({**self.settings, 'PUBLIC_URL': ''})
+
+    async def test_without_a_source_only_artwork_is_served(self):
+        app = build_app({'DATA_DIR': self.settings['DATA_DIR']})
+        async with TestClient(TestServer(app)) as client:
+            health = await client.get('/health')
+            self.assertEqual((health.status, (await health.json())['guide']), (200, False))
+            self.assertEqual((await client.get('/guide.xml')).status, 404)
+            self.assertEqual((await client.get('/details')).status, 200)
 
     def test_wrong_settings_are_named(self):
         for name, value in (('HOURS', '-1'), ('HOURS', '0'), ('HOURS', 'nan'), ('HOURS', 'often'),

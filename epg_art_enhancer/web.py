@@ -37,6 +37,8 @@ class RequestLog(AbstractAccessLogger):
 # ---- the guide ----
 async def guide_xml(request: web.Request) -> web.StreamResponse:
     guide = request.app[GUIDE]
+    if not guide.source:
+        return web.Response(status=404, text='There is no guide: set SOURCE_URL\n')
     if not guide.path.exists():
         return web.Response(status=503, text='The guide is still being built\n')
     return web.FileResponse(guide.path, headers={'Content-Type': 'application/xml'})

@@ -212,7 +212,7 @@ def _artwork_row(entry: dict) -> str:
 
 async def details_page(request: web.Request) -> web.Response:
     guide, artwork = request.app[GUIDE], request.app.get(ARTWORK)
-    age, status = guide.age(), guide.status
+    age, status = guide.age() if guide.source else None, guide.status if guide.source else {}
     built = 'Not built yet' if age is None else time.strftime('%d %b %Y, %H:%M', time.localtime(time.time() - age))
     health = guide.health()
     state = ('Still being built' if age is None else 'Out of date' if not health['healthy']
@@ -221,9 +221,9 @@ async def details_page(request: web.Request) -> web.Response:
     guide_rows = [('State', badge), ('Last built', built)]
     if guide.hours:
         guide_rows.append(('Rebuilt every', f'{guide.hours:g} hours'))
-    if health['source_age_seconds'] is not None:
+    if health.get('source_age_seconds') is not None:
         guide_rows.append(('Main feed last read', f'{health["source_age_seconds"] // 3600:,} hours ago'))
-    if health['future_coverage_hours'] is not None:
+    if health.get('future_coverage_hours') is not None:
         guide_rows.append(('Listings still to come', f'{health["future_coverage_hours"]:,} hours'))
     problems = [text for name, text in (('using_cached_source', 'the main feed could not be read'),
                                         ('iptv_problem', 'the IPTV feed could not be read'),
@@ -236,17 +236,17 @@ async def details_page(request: web.Request) -> web.Response:
               ('filled', 'Given TMDB artwork instead'), ('numbered', 'Episode numbers moved out of titles'),
               ('unclear', 'Pictures that could not be checked')]
     guide_rows += [(label, f'{status[name]:,}') for name, label in counts if name in status]
-    sections = [('Guide', guide_rows)]
+    sections = [('Guide', guide_rows if guide.source else [('State', 'No guide: set SOURCE_URL to have one')])]
     if artwork is not None:
         entries = [e for e in artwork.entries() if '|' not in e['key']]
         sections.append(('Artwork', [
             ('Titles', f'{len(entries):,}'),
             ('With a picture', f'{sum(1 for e in entries if e.get("poster_path")):,}'),
             ('Your choices', f'{sum(1 for e in entries if e.get("source") == "user"):,}')]))
-    links = ['/guide.xml', '/health']
+    links = ['/guide.xml', '/health'] if guide.source else ['/health']
     sections.append(('Addresses', [(path, f'<a href="{path}">{html.escape(guide.public_url + path)}</a>')
                                    for path in links]))
-    feeds_read = [('Main guide', html.escape(_host(guide.source)))]
+    feeds_read = [('Main guide', html.escape(_host(guide.source)) if guide.source else 'None')]
     if guide.iptv:
         feeds_read.append(('IPTV guide', html.escape(_host(guide.iptv))))
     sections.append(('Feeds', feeds_read))

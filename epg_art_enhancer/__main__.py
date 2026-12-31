@@ -16,6 +16,8 @@ from epg_art_enhancer.feeds import NameCache
 from epg_art_enhancer.guide import Guide
 from epg_art_enhancer.web import RequestLog, create_app
 
+log = logging.getLogger(__name__)
+
 
 def _number(env, name: str, default: float, low: float, high: float) -> float:
     text = (env.get(name) or '').strip()
@@ -39,7 +41,8 @@ def _address(env, name: str, required: bool = True) -> str:
 
 def build_app(env=os.environ) -> web.Application:
     """The application the settings describe; SystemExit says which setting is wrong"""
-    source, public = _address(env, 'SOURCE_URL'), _address(env, 'PUBLIC_URL')
+    source = _address(env, 'SOURCE_URL', required=False)  # without a guide, only artwork is served
+    public = _address(env, 'PUBLIC_URL', required=bool(source))
     iptv = _address(env, 'IPTV_URL', required=False)
     hours = _number(env, 'HOURS', 6, 0.1, 168)
     retention = Retention(matches=int(_number(env, 'KEEP_MATCH_DAYS', 180, 1, 3650)),
@@ -54,6 +57,10 @@ def build_app(env=os.environ) -> web.Application:
         raise SystemExit(f'DATA_DIR {folder} cannot be written: {error}') from None
     key = (env.get('TMDB_API_KEY') or '').strip()
     artwork = Artwork(key, folder / 'artwork', retention=retention) if key else None
+    if not source:
+        log.info('No SOURCE_URL, so there is no TV guide: serving artwork only')
+    if not key:
+        log.warning('No TMDB_API_KEY, so there is no artwork')
     return create_app(Guide(folder, source, public, artwork, iptv=iptv), artwork, hours)
 
 
@@ -61,7 +68,7 @@ def main() -> None:
     logging.basicConfig(level=os.environ.get('LOG_LEVEL', 'INFO'),
                         format='%(asctime)s %(levelname)s %(name)s: %(message)s')
     socket.getaddrinfo = NameCache(socket.getaddrinfo)
-    logging.getLogger(__name__).info('epg-art-enhancer %s', __version__)
+    log.info('epg-art-enhancer %s', __version__)
     web.run_app(build_app(), port=int(_number(os.environ, 'PORT', 8080, 1, 65535)), access_log_class=RequestLog,
                 access_log=logging.getLogger('epg_art_enhancer.requests'))
 

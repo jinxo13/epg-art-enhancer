@@ -15,6 +15,10 @@ Titles are looked up on [TMDB](https://www.themoviedb.org/) by name. The guide t
 News, sport and shopping programmes get no artwork. Two channels showing different shows with one name each
 get their own picture.
 
+## Artwork only
+
+Without `SOURCE_URL` it serves artwork and details, and no guide.
+
 ## Requests
 
 | Request | Answer |
