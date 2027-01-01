@@ -41,6 +41,21 @@ class FeedRegressions(unittest.TestCase):
         self.assertEqual([p.findtext('title') for p in tree.findall('programme')], ['Now'])
         self.assertEqual([c.get('id') for c in tree.findall('channel')], ['iptv-2', 'iptv-1'])
 
+    def test_iptv_ids_that_are_not_numbers_outlast_a_renumbering(self):
+        def added(*channels):
+            tree = ET.fromstring('<tv/>')
+            feeds.add_iptv(tree, ET.fromstring('<tv>' + ''.join(
+                f'<channel id="{key}"><display-name>{name}</display-name></channel>' for key, name in channels) + ''.join(
+                f'<programme channel="{key}" start="{stamp(0)}" stop="{stamp(1)}"/>' for key, _ in channels) + '</tv>'),
+                time.time())
+            self.assertEqual([p.get('channel') for p in tree.findall('programme')],
+                             [c.get('id') for c in tree.findall('channel')])
+            return [(c.get('id'), c.findtext('display-name'), c.findtext('lcn')) for c in tree.findall('channel')]
+
+        self.assertEqual(added(('demo-one', 'One'), ('7', 'Seven'), ('²', 'Odd'), ('', 'None')),
+                         [('iptv-demo-one', 'One IPTV', None), ('iptv-7', 'Seven IPTV', '1007'),
+                          ('iptv-²', 'Odd IPTV', None)])
+
     def test_channels_that_swap_shows_change_the_signature(self):
         def signature(first, second):
             return clues.read([programme('Show', first, ns='0.0.', subtitle='British'),

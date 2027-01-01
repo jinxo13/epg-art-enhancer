@@ -276,10 +276,11 @@ def guide_html(request: web.Request, error: str = '', status: int = 200) -> web.
  placeholder="http://guide.example.lan/guide.xml"> <button name="action" value="enter">Use this address</button></form>
 </div></section>
 <section class="card"><h2>Add IPTV channels (optional)</h2><div class="choose">
-<p class="muted">The guide of your IPTV channels, such as Dispatcharr's: copy its EPG address. Its channel ids must be
-numbers, and channels are numbered from {IPTV_NUMBERS} up.</p>
+<p class="muted">The guide of your IPTV channels, such as Dispatcharr's: copy its EPG address and add
+<code>?tvg_id_source=tvg_id</code>, so that a channel keeps its listings when its number changes. Channels whose ids are
+numbers are numbered from {IPTV_NUMBERS} up.</p>
 <form method="post" action="{GUIDE_PATH}"><input type="url" name="url" required aria-label="IPTV guide address"
- placeholder="http://dispatcharr.example.lan:9191/output/epg"> <button name="action" value="iptv">Add</button></form>
+ placeholder="http://dispatcharr.example.lan:9191/output/epg?tvg_id_source=tvg_id"> <button name="action" value="iptv">Add</button></form>
 {remove}</div></section>
 {back}
 </div>

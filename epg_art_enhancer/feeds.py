@@ -16,7 +16,7 @@ MAX_XML = 30 * 1024 * 1024  # some players refuse more than 32 MiB
 DAY = 86400
 USER_AGENT = 'epg-art-enhancer'
 IPTV_SUFFIX = ' IPTV'  # tells an IPTV channel from the aerial one of its name
-IPTV_NUMBERS = 1000  # IPTV channels are numbered 1000 plus their own number
+IPTV_NUMBERS = 1000  # an IPTV channel whose id is a number gets 1000 plus that
 IPTV_PAST_SECONDS = 2 * 3600  # how long a finished IPTV programme stays listed
 # titles that end with the episode: "Name S3 Ep. 4" or "Name: Season 3 Episode 4"
 NUMBERED = (re.compile(r' S(\d{1,4}) Ep\. (\d{1,5})$'), re.compile(r': Season (\d{1,4}) Episode (\d{1,5})$'))
@@ -129,21 +129,16 @@ def covered_until(tree: ET.Element) -> float | None:
     return max((t for t in times if t is not None), default=None)
 
 
-def has_numbered_channels(tree: ET.Element) -> bool:
-    """Whether add_iptv can take anything from this guide: it goes by channel ids that are numbers"""
-    return any((channel.get('id') or '').isdigit() for channel in tree.findall('channel'))
-
-
 def add_iptv(tree: ET.Element, iptv: ET.Element, now: float) -> None:
-    """Add the IPTV listings from just finished to a week ahead, numbered as on the PVR so that it pairs them by
-    number. Only programmes of a channel the feed declares are taken."""
+    """Add the IPTV listings from just finished to a week ahead. Only programmes of a channel the feed declares are
+    taken. An id that is a number also gives the channel its number, for a PVR that pairs them by number."""
     taken = {c.get('id') for c in tree.findall('channel')}
     names = {c.get('id', ''): c for c in iptv.findall('channel')}
     programmes = []
     for programme in iptv.findall('programme'):
         key = programme.get('channel') or ''
         start = when(programme.get('start') or '')
-        if key not in names or not key.isdigit() or 'iptv-' + key in taken or start is None:
+        if not key or key not in names or 'iptv-' + key in taken or start is None:
             continue
         stop = when(programme.get('stop') or '') or start + DAY
         if start < now + 7 * DAY and stop > now - IPTV_PAST_SECONDS:
@@ -155,7 +150,8 @@ def add_iptv(tree: ET.Element, iptv: ET.Element, now: float) -> None:
             continue
         entry = ET.Element('channel', id='iptv-' + key)
         ET.SubElement(entry, 'display-name').text = (channel.findtext('display-name') or key) + IPTV_SUFFIX
-        ET.SubElement(entry, 'lcn').text = str(IPTV_NUMBERS + int(key))
+        if re.fullmatch('[0-9]+', key):
+            ET.SubElement(entry, 'lcn').text = str(IPTV_NUMBERS + int(key))
         tree.insert(at, entry)
         at += 1
     for programme in programmes:

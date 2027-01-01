@@ -27,13 +27,16 @@ you, when your box makes the area clear. The first build takes several minutes.
 
 To have your IPTV channels in the same guide, enter their guide's address on the `/guide` page, under **Add IPTV
 channels**. For [Dispatcharr](https://github.com/Dispatcharr/Dispatcharr), that is its EPG address, such as
-`http://<dispatcharr>:9191/output/epg`.
+`http://<dispatcharr>:9191/output/epg?tvg_id_source=tvg_id`.
 
-- Each channel is numbered 1000 plus its number in that guide, and has "IPTV" after its name. Only channels whose id is
-  a number are added.
+- Each channel has "IPTV" after its name, and `iptv-` before its id.
+- `tvg_id_source=tvg_id` gives each channel an id that stays the same when Dispatcharr renumbers its channels. Pair the
+  channels by name or by hand in your player or PVR.
+- Without it, the ids are Dispatcharr's channel numbers, and each channel is also numbered 1000 plus that. A PVR can
+  then pair them by number, but shows the wrong listings after a renumbering.
 - A channel that carries one show, and lists only episode names, is matched as that show: "Harold's Gamble" on the
   channel "Hardcore Pawn" becomes the show "Hardcore Pawn", with that episode.
-- This adds the listings only. Add the channels themselves in your player or PVR, with the same numbers.
+- This adds the listings only. Add the channels themselves in your player or PVR.
 
 ## Use it
 

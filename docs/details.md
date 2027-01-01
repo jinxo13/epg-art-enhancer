@@ -30,8 +30,10 @@ read first, and refused if it isn't one; then the guide is rebuilt, and players 
 The choice is kept in the data folder and goes before `SOURCE_URL`; the page has a button to go back to that.
 The page shows the addresses in use. It has no login, so a password, user name or key in an address is masked.
 
-The page can also add the guide of your IPTV channels, such as the EPG address that Dispatcharr gives. Only channels whose
-id is a number are taken, as 1000 plus that number: give them the same numbers in your player or PVR.
+The page can also add the guide of your IPTV channels, such as the EPG address that Dispatcharr gives. A channel whose
+id is a number also gets 1000 plus that as its number, to pair by in your player or PVR. Ids that don't change with the
+numbers are safer: for Dispatcharr, add `?tvg_id_source=tvg_id` to the address. Changing the kind of ids breaks pairings
+made by hand, so pair those again.
 
 Both can be set in the environment instead, as `SOURCE_URL` and `IPTV_URL`.
 

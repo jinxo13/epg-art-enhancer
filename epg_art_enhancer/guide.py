@@ -120,9 +120,7 @@ class Guide:
         if address:
             if not sources.valid(address):
                 raise SourceError('Enter the full http or https address of an IPTV guide')
-            data, tree = await self._try(address)
-            if not feeds.has_numbered_channels(tree):
-                raise SourceError(f"{sources.host(address)} can't be used: its channel ids are not numbers")
+            data, _ = await self._try(address)
         async with self._reading:
             if data:
                 await asyncio.to_thread(feeds.write, self.folder / 'iptv.xml', data)

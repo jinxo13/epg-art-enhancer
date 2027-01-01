@@ -36,6 +36,7 @@ FEED = b'''<tv><channel id="a"><display-name>A</display-name></channel>
 <programme channel="a" start="5" stop="6"><title>Bare</title><desc>d</desc></programme></tv>'''
 IPTV = '''<tv><channel id="7"><display-name>Seven</display-name></channel><channel id="x"/>
 <programme channel="7" start="{START} +0000" stop="{STOP} +0000"><title>Extra</title></programme></tv>'''.replace('{START}', soon(1)).replace('{STOP}', soon(2)).encode()
+NAMED = IPTV.replace(b'"7"', b'"demo-seven"')  # ids that are not numbers
 ANSWERS = {'http://x/good': True, 'http://x/gone': False, 'http://x/timeout': None}
 
 
@@ -396,7 +397,7 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
     async def test_adding_an_iptv_guide(self):
         address = 'http://user:secret@iptv.example.lan/output/epg'
         self.guide.retrieve = {'main': FEED, 'iptv': IPTV, address: IPTV,
-                               'http://names.example.lan': FEED, 'http://text.example.lan': b'text'}.__getitem__
+                               'http://names.example.lan': NAMED, 'http://text.example.lan': b'text'}.__getitem__
         self.assertEqual((await self.choose(action='iptv-none')).status, 303)
         await self.guide.build()
         self.assertNotIn(b'iptv-7', self.guide.path.read_bytes())
@@ -410,12 +411,14 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn('iptv.example.lan', page)
         self.assertIn('Stop using it', page)
         self.assertNotIn('secret', page)
-        for url, said in (('http://names.example.lan', 'not numbers'), ('http://text.example.lan', 'did not send'),
-                          ('x', 'full http'), ('', 'Enter the address')):
+        for url, said in (('http://text.example.lan', 'did not send'), ('x', 'full http'), ('', 'Enter the address')):
             answer = await self.choose(action='iptv', url=url)
             self.assertEqual(answer.status, 400)
             self.assertIn(said, await answer.text())
         self.assertEqual(self.guide.iptv, address)
+        self.assertEqual((await self.choose(action='iptv', url='http://names.example.lan')).status, 303)
+        await self.guide.build()
+        self.assertIn(b'iptv-demo-seven', self.guide.path.read_bytes())
 
     def test_addresses_are_shown_without_their_login(self):
         key = 'a1b2c3d4e5f6a7b8c9d0e1f2'
