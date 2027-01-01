@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import re
 import time
@@ -37,6 +38,8 @@ ARTWORK_SCRIPT = Path(__file__).parent / 'static' / 'artwork.js'
 TOKEN = web.AppKey('token', str)
 READERS = web.AppKey('readers', dict)  # who has read the guide, by address: when
 MAX_READERS = 20
+READERS_FILE = 'readers.json'
+SAVE_READERS_AFTER = 60  # seconds: a player that asks often is not written down each time
 
 
 # ---- the request log ----
@@ -60,12 +63,33 @@ async def guide_xml(request: web.Request) -> web.StreamResponse:
     if not guide.path.exists():
         return web.Response(status=503, text='The guide is still being built\n')
     if request.method == 'GET':
-        readers = request.app[READERS]
-        readers.pop(request.remote, None)
-        readers[request.remote] = time.time()
-        while len(readers) > MAX_READERS:
-            del readers[next(iter(readers))]  # the one longest ago
+        _note_reader(guide.folder, request.app[READERS], request.remote)
     return web.FileResponse(guide.path, headers={'Content-Type': 'application/xml'})
+
+
+def saved_readers(folder: Path) -> dict:
+    """Who had read the guide before a restart, by address: when"""
+    try:
+        found = json.loads((folder / READERS_FILE).read_text())
+        readers = sorted(((str(address), float(when)) for address, when in found.items()), key=lambda item: item[1])
+    except (OSError, ValueError, TypeError, AttributeError):
+        return {}
+    return dict(readers[-MAX_READERS:])
+
+
+def _note_reader(folder: Path, readers: dict, address: str) -> None:
+    """Keeps when each address last read the guide, over restarts too: a player may read it once a day"""
+    now = time.time()
+    before = readers.pop(address, 0)
+    readers[address] = now
+    while len(readers) > MAX_READERS:
+        del readers[next(iter(readers))]  # the one longest ago
+    if now - before < SAVE_READERS_AFTER:
+        return
+    try:
+        (folder / READERS_FILE).write_text(json.dumps(readers))
+    except OSError as error:
+        log.warning('Who reads the guide could not be saved: %s', error)
 
 
 async def guide_page(request: web.Request) -> web.Response:
@@ -292,7 +316,7 @@ def create_app(guide: Guide, artwork: Artwork | None, hours: float = 0, token: s
     """hours: how often to rebuild the guide; 0 builds nothing (the caller does). token: lets the Setup page give a
     TMDB key, with make_artwork to start the artwork if there was none"""
     app = web.Application(middlewares=[same_site])
-    app[GUIDE], app[TOKEN], app[READERS] = guide, token, {}
+    app[GUIDE], app[TOKEN], app[READERS] = guide, token, saved_readers(guide.folder)
     app[ARTWORK] = pictures = Pictures(artwork, guide, make_artwork, api_url)
     app.add_routes([web.get('/guide.xml', guide_xml), web.get('/health', health),
                     web.get(DETAILS_PATH, details_page), web.get(GUIDE_PATH, guide_page),

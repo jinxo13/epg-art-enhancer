@@ -52,7 +52,7 @@ There is no login, so keep it on your home network.
 
 With `SETUP_TOKEN` in `.env` (the same long random text as in FetchTVWeb's), FetchTVWeb's **Setup** page can give the TMDB
 key. It is tried with TMDB, kept in `/data`, used at once, and goes before `TMDB_API_KEY`. Without `SETUP_TOKEN` there is
-no such call. `/guide.json` then also tells that page when each address last read the guide.
+no such call. `/guide.json` then also tells that page when each address last read the guide, which is kept in `/data` over restarts.
 
 ## More
 

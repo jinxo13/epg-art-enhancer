@@ -131,6 +131,17 @@ class ReaderTests(Case):
         told = await (await self.client.get('/guide.json', headers=AUTH)).json()
         self.assertEqual(list(told['readers']), ['127.0.0.1'])
 
+    async def test_who_read_the_guide_is_kept_over_a_restart(self):
+        self.guide.source = 'http://tv.example.lan/guide.xml'
+        self.guide.path.write_text('<tv/>')
+        self.assertEqual((await self.client.get('/guide.xml')).status, 200)
+        again = await self.serve(TOKEN)
+        found = await (await again.get('/guide.json', headers=AUTH)).json()
+        self.assertEqual(list(found['readers']), ['127.0.0.1'])
+        (self.folder / 'readers.json').write_text('[1]')
+        found = await (await (await self.serve(TOKEN)).get('/guide.json', headers=AUTH)).json()
+        self.assertEqual(found['readers'], {})
+
     async def test_the_iptv_guide_is_taken_as_json(self):
         reply = await self.client.post('/guide.json', json={'action': 'iptv', 'url': ''})
         self.assertEqual(reply.status, 400)
