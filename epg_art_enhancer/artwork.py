@@ -97,6 +97,15 @@ def _told(episodes: list[dict], name: str, said: str, number: int | None, its_se
     return guested[0] if len(guested) == 1 else None
 
 
+def _number(text: str) -> int | None:
+    return int(text) if re.fullmatch(r'\d{1,5}', text, re.ASCII) else None
+
+
+def _place(season: int, episode: dict) -> tuple[str, str]:
+    """An episode's address below its show's, and its still's path"""
+    return f"/season/{season}/episode/{episode['number']}", episode['still']
+
+
 def _whole(details: dict) -> bool:
     """Whether kept details have all that is asked of TMDB now: the cast, with their ids and photos"""
     return 'cast' in details and all('profile' in person and 'id' in person for person in details['cast'])
@@ -120,7 +129,6 @@ class Artwork(Proof):
         self._locks: dict[str, asyncio.Lock] = {}
         self._calls = asyncio.Semaphore(LOOKUPS_AT_ONCE)
         self._lengths: dict[str, dict] = {}  # by reference, for the artwork page
-        self._details: dict[str, dict | None] = {}  # reference: the details kept on disk, as last read or written
         self._tvmaze = tvmaze or TvMaze()
         self._retry = retry
         self._batch = False
@@ -173,25 +181,29 @@ class Artwork(Proof):
             return self._entries.get(f'{normalise(title)}|{key}') or default
         return default
 
-    async def image(self, title: str, kind: str, hint: Hint | None = None, key: str = '') -> Path | None:
-        """The saved image file of a title ('poster' or 'landscape'), looking it up first if needed"""
-        name = normalise(title)
-        hint = hint or Hint()
-        if not name or kind not in KINDS:
-            return None
-        if hint.skipped and (self._entries.get(name) or {}).get('source') != 'user':
+    async def _found(self, title: str, hint: Hint | None, key: str) -> dict | None:
+        """The entry of a title, or of the variant of it that key names, looked up first if needed; None for a title
+        that gets no artwork"""
+        name, hint = normalise(title), hint or Hint()
+        default = self._entries.get(name)
+        if not name or (hint.skipped and (default or {}).get('source') != 'user'):
             return None
         entry = self.lookup(title, key) if key else None
-        if entry is None or entry is self._entries.get(name):
-            entry = await self._match(name, title, hint)
+        return await self._match(name, title, hint) if entry is None or entry is default else entry
+
+    async def image(self, title: str, kind: str, hint: Hint | None = None, key: str = '') -> Path | None:
+        """The saved image file of a title ('poster' or 'landscape'), looking it up first if needed"""
+        if kind not in KINDS:
+            return None
+        entry = await self._found(title, hint, key)
         path = (entry or {}).get(KINDS[kind][0])
         if not path:
             return None
-        self._store.use(name, self._clock())
+        self._store.use(normalise(title), self._clock())
         file = self._image_file(entry, kind)
         touch(file, self._clock)
         if not file.exists():
-            url = path if path.startswith(('http://', 'https://')) else self._images + KINDS[kind][1] + path
+            url = self._images + KINDS[kind][1] + path if path.startswith('/') else path  # TVmaze's are whole
             try:
                 await self._download(url, file)
             except ArtworkError as error:
@@ -203,29 +215,22 @@ class Artwork(Proof):
     async def details(self, title: str, hint: Hint | None = None, variant: str = '') -> dict | None:
         """What TMDB says about a title's show or movie (see summarise), kept for DETAILS_MAX_AGE_SECONDS; the
         last copy kept when TMDB does not answer, or None when the title has no match"""
-        key = normalise(title)
-        hint = hint or Hint()
-        if not key or (hint.skipped and (self._entries.get(key) or {}).get('source') != 'user'):
-            return None
-        entry = self.lookup(title, variant) if variant else None
-        if entry is None or entry is self._entries.get(key):
-            entry = await self._match(key, title, hint)
-        reference = (entry or {}).get('tmdb')
+        reference = (await self._found(title, hint, variant) or {}).get('tmdb')
         if not reference or reference.startswith('tvmaze/'):
             return None
-        self._store.use(key, self._clock())
+        self._store.use(normalise(title), self._clock())
         file = self._details_file(reference)
         touch(file, self._clock)
         kept = self._read_details(file)
-        if kept and kept.get('tmdb') == reference and _whole(kept) and self._clock() - kept.get('fetched', 0) < DETAILS_MAX_AGE_SECONDS:
+        if self._fresh(kept, reference):
             return kept
         async with self._locks.setdefault('details:' + reference, asyncio.Lock()):
-            again = self._read_details(file)
-            if again is not kept and again and _whole(again) and self._clock() - again.get('fetched', 0) < DETAILS_MAX_AGE_SECONDS:
-                return again  # another request fetched them meanwhile
+            kept = self._read_details(file)
+            if self._fresh(kept, reference):
+                return kept  # another request fetched them meanwhile
+            credit = 'aggregate_credits' if reference.startswith('tv/') else 'credits'
             try:
-                item = await self._get(f'/{reference}', {'append_to_response': 'aggregate_credits' if reference.startswith('tv/')
-                                                        else 'credits'})
+                item = await self._get(f'/{reference}', {'append_to_response': credit})
             except ArtworkError as error:
                 logger.info('Could not fetch the details of %s: %s', title, error)
                 return kept if kept and kept.get('tmdb') == reference else None
@@ -234,8 +239,12 @@ class Artwork(Proof):
             temporary = file.with_suffix('.tmp')
             temporary.write_text(json.dumps(details, indent=1, sort_keys=True), encoding='utf-8')
             os.replace(temporary, file)
-            self._details[reference] = details
             return details
+
+    def _fresh(self, kept: dict | None, reference: str) -> bool:
+        """Whether kept details are this show's, complete and not too old"""
+        return bool(kept) and kept.get('tmdb') == reference and _whole(kept) \
+            and self._clock() - kept.get('fetched', 0) < DETAILS_MAX_AGE_SECONDS
 
     async def episode_link(self, details: dict, season: str, episode: str, subtitle: str = '',
                            description: str = '') -> str | None:
@@ -270,25 +279,21 @@ class Artwork(Proof):
         reference = details.get('tmdb') or ''
         if not reference.startswith('tv/'):
             return None
-        season, episode = (int(n) if re.fullmatch(r'[0-9]{1,5}', n) else None for n in (season, episode))
+        season, episode = _number(season), _number(episode)
         name = _plain(subtitle)
         if NO_EPISODE_NAME.fullmatch(name):
             name = ''
         said = normalise(description)
-        numbered = None
-        if season is not None and episode is not None:
-            listed = await self._season_episodes(reference, season)
-            numbered = next((e for e in listed if e['number'] == episode), None)
-        found, where = None, season
         if name or len(said) >= SHORTEST_DESCRIPTION:
-            others = range(1, min(details.get('seasons') or 0, SEASONS_SEARCHED) + 1)
-            for where in dict.fromkeys(([] if season is None else [season]) + list(others)):
+            others = list(range(1, min(details.get('seasons') or 0, SEASONS_SEARCHED) + 1))
+            for where in dict.fromkeys(others if season is None else [season, *others]):
                 found = _told(await self._season_episodes(reference, where), name, said, episode, where == season)
                 if found:
-                    break
-        if not found:
-            found, where = numbered, season
-        return (f"/season/{where}/episode/{found['number']}", found['still']) if found else None
+                    return _place(where, found)
+        if season is None or episode is None:
+            return None
+        listed = await self._season_episodes(reference, season)
+        return next((_place(season, e) for e in listed if e['number'] == episode), None)
 
     async def person_link(self, person: int) -> str:
         """An actor's page on IMDb, or on TMDB when TMDB knows of none or cannot say"""
@@ -302,7 +307,7 @@ class Artwork(Proof):
             logger.debug('No IMDb id for person %s: %s', person, error)
             return fallback
         imdb = str(item.get('imdb_id') or '')
-        link = f'https://www.imdb.com/name/{imdb}/' if re.fullmatch(r'nm[0-9]{1,10}', imdb) else fallback
+        link = f'https://www.imdb.com/name/{imdb}/' if re.fullmatch(r'nm\d{1,10}', imdb, re.ASCII) else fallback
         self._people[person] = link
         return link
 
@@ -373,7 +378,7 @@ class Artwork(Proof):
     async def prepare(self, titles: Mapping[str, TitleClues]) -> None:
         """Match every title of the guide and check the matches against its clues"""
         self._batch = True
-        self._failures = 0
+        self._failures = self._unanswered = 0
         try:
             items = list(titles.items())
             for start in range(0, len(items), 40):
@@ -420,7 +425,6 @@ class Artwork(Proof):
         files = clear_files(self._folder, self._keep.files, now)
         self._locks = {k: lock for k, lock in self._locks.items() if lock.locked()}
         self._failed = {k: at for k, at in self._failed.items() if now - at < ERROR_RETRY_SECONDS}
-        self._details.clear()
         if matches or files:
             logger.info('Cleared out %d unused matches and %d unused files', matches, files)
 
@@ -444,16 +448,44 @@ class Artwork(Proof):
         if clues.hint.skipped:
             return
         entry = await self._match(key, clues.title, clues.hint)
-        if entry is None or entry.get('source') == 'user':
-            return
-        checked = entry.get('clued')
-        if checked is not None and (entry.get('clues') == clues.signature
-                                    or self._clock() - checked < PROOF_RETRY_SECONDS):
+        if entry is None or entry.get('source') == 'user' or self._weighed(entry, clues):
             return
         current = entry.get('tmdb')
         candidates = await self._candidates(clues, current)
-        proven: dict[str, str] = {}  # channel: the reference its clues prove
-        described: dict[str, str] = {}  # channel: the reference its descriptions point to, without proof
+        described, proven = await self._weigh(clues, candidates, current)
+        decided = {**described, **proven}  # proof beats a description
+        variants: dict[str, str] = {}
+        if decided:
+            chosen = decided[max(proven or described, key=lambda c: clues.channels[c].count)]
+            result = entry
+            if chosen != current and candidates[chosen].get('poster_path'):
+                result = self._entry(clues.title, candidates[chosen], 'search')
+            pictured = {ref for ref, item in candidates.items() if item.get('poster_path')} - {result.get('tmdb')}
+            variants = {channel: ref for channel, ref in decided.items() if ref in pictured}
+        else:
+            result = await self._without_proof(entry, candidates, clues)
+        if not result.get('poster_path') and clues.numbered:
+            result = await self._from_tvmaze(clues) or result
+        if self._entries.get(key) is not entry:  # corrected meanwhile: that stands
+            return
+        for ref in set(variants.values()):
+            self._entries[f'{key}|{ref}'] = self._entry(clues.title, candidates[ref], 'search')
+        self._entries[key] = {**result, 'clued': int(self._clock()), 'clues': clues.signature,
+                              'variants': variants}
+        if result.get('tmdb') != current:
+            logger.info('Artwork for %s: %s instead of %s', clues.title, result.get('tmdb'), current)
+        await self._save()
+
+    def _weighed(self, entry: dict, clues: TitleClues) -> bool:
+        """Whether a match was checked against these clues, or against others not long ago"""
+        checked = entry.get('clued')
+        return checked is not None and (entry.get('clues') == clues.signature
+                                        or self._clock() - checked < PROOF_RETRY_SECONDS)
+
+    async def _weigh(self, clues: TitleClues, candidates: dict[str, dict],
+                     current: str | None) -> tuple[dict[str, str], dict[str, str]]:
+        """By channel, the reference its descriptions point to, and the one its clues prove"""
+        described, proven = {}, {}
         for channel, said in clues.channels.items():
             likely = self._described(candidates, said, current)
             if likely:
@@ -462,33 +494,15 @@ class Artwork(Proof):
             best = max(scores, key=scores.get, default=None)
             if best and scores[best] > 0:
                 proven[channel] = current if scores.get(current, 0) >= scores[best] else best
-        result, variants, others = entry, {}, {}
-        decided = {**described, **proven}  # proof beats a description
-        if decided:
-            main = max(proven or described, key=lambda c: clues.channels[c].count)
-            chosen = decided[main]
-            if chosen != current and candidates[chosen].get('poster_path'):
-                result = self._entry(clues.title, candidates[chosen], 'search')
-            for channel, ref in decided.items():
-                if ref != result.get('tmdb') and candidates[ref].get('poster_path'):
-                    variants[channel] = ref
-                    others[f'{key}|{ref}'] = self._entry(clues.title, candidates[ref], 'search')
-        elif current and current.startswith('movie/') and any(c.episodes for c in clues.channels.values()):
-            result = self._entry(clues.title, None, 'search')  # a film cannot have numbered episodes
-        elif current and current.startswith('tv/'):
-            other = await self._with_the_seasons(current, candidates, clues)
-            if other:
-                result = self._entry(clues.title, candidates[other], 'search')
-        if not result.get('poster_path') and clues.numbered:
-            result = await self._from_tvmaze(clues) or result
-        if self._entries.get(key) is not entry:  # corrected meanwhile: that stands
-            return
-        self._entries.update(others)
-        self._entries[key] = {**result, 'clued': int(self._clock()), 'clues': clues.signature,
-                              'variants': variants}
-        if result.get('tmdb') != current:
-            logger.info('Artwork for %s: %s instead of %s', clues.title, result.get('tmdb'), current)
-        await self._save()
+        return described, proven
+
+    async def _without_proof(self, entry: dict, candidates: dict[str, dict], clues: TitleClues) -> dict:
+        """The match when nothing proves one: the present one, unless the guide's episodes rule it out"""
+        current = entry.get('tmdb') or ''
+        if current.startswith('movie/') and any(c.episodes for c in clues.channels.values()):
+            return self._entry(clues.title, None, 'search')  # a film cannot have numbered episodes
+        other = await self._with_the_seasons(current, candidates, clues) if current.startswith('tv/') else None
+        return self._entry(clues.title, candidates[other], 'search') if other else entry
 
     def variants(self, title: str) -> dict[str, str]:
         """For a title that means different shows on different channels: channel to reference"""

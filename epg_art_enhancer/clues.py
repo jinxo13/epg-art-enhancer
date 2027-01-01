@@ -9,8 +9,8 @@ import re
 import xml.etree.ElementTree as ET
 from collections.abc import Iterable
 from dataclasses import dataclass, field
-from datetime import datetime
 
+from epg_art_enhancer.feeds import when
 from epg_art_enhancer.matching import SHOPPING, SKIP_GENRES, Hint, clean_title, normalise
 
 EPISODES_KEPT = 4  # per channel: enough to prove a show without asking TMDB about every season
@@ -18,6 +18,7 @@ MAX_SEASON = 1900  # feeds number some daily programmes by year
 WORDS_KEPT = 120
 LISTINGS_KEPT = 3  # per title, to show whoever picks its match
 DESCRIPTION_KEPT = 400
+ONSCREEN = re.compile(r'\bS(\d{1,4}) ?E(\d{1,5})\b', re.IGNORECASE)  # 'S2E5', for a guide with no xmltv_ns numbers
 # words too common to say which show a description is about
 COMMON = frozenset('''about after again all also and are around back been before being best but can come comes day
 down each episode even every family find finds first for from gets has have her here him his home how into its just
@@ -90,10 +91,11 @@ def content_words(text: str) -> set[str]:
 def episode_number(programme: ET.Element) -> tuple[int | None, int | None]:
     for element in programme.findall('episode-num'):
         if element.get('system') == 'xmltv_ns':
-            found = re.match(r'\s*(\d+)\s*(?:/\d+)?\s*\.\s*(\d+)', element.text or '')
+            found = re.match(r'(\d+)(?:/\d+)?\.(\d+)', ''.join((element.text or '').split()))
             if found:
                 return int(found[1]) + 1, int(found[2]) + 1
-    return None, None
+    found = ONSCREEN.search(_text_of(programme, 'onscreen'))
+    return (int(found[1]), int(found[2])) if found else (None, None)
 
 
 def _text_of(programme: ET.Element, system: str) -> str:
@@ -101,11 +103,8 @@ def _text_of(programme: ET.Element, system: str) -> str:
 
 
 def _minutes(programme: ET.Element) -> int:
-    try:
-        start, stop = (datetime.strptime(programme.get(name, ''), '%Y%m%d%H%M%S %z') for name in ('start', 'stop'))
-    except ValueError:
-        return 0
-    return max(0, int((stop - start).total_seconds() // 60))
+    start, stop = (when(programme.get(name, '')) for name in ('start', 'stop'))
+    return 0 if start is None or stop is None else max(0, int((stop - start) // 60))
 
 
 def _listing(programme: ET.Element, channel: str, minutes: int) -> Listing:
@@ -124,6 +123,41 @@ def _hint(programme: ET.Element, title: str) -> Hint:
     return Hint(genre, bool(season or number), _minutes(programme))
 
 
+def _given_id(programme: ET.Element) -> str | None:
+    """The TMDB reference that the feed gives"""
+    given = re.search(r'(movie|tv|series)/(\d+)', _text_of(programme, 'themoviedb.org'))
+    if not given:
+        return None
+    return f"{given[1].replace('series', 'tv')}/{given[2]}"
+
+
+def _hear(channel: Channel, programme: ET.Element, title: str) -> None:
+    """Add what a programme says to its channel's clues"""
+    channel.count += 1
+    if len(channel.words) < WORDS_KEPT:
+        channel.words |= content_words(programme.findtext('desc') or '') - set(normalise(title).split())
+    season, number = episode_number(programme)
+    channel.numbered |= season is not None
+    if season is not None and season < MAX_SEASON and len(channel.episodes) < EPISODES_KEPT:
+        episode = Episode(season, number, normalise(programme.findtext('sub-title') or ''),
+                          _text_of(programme, 'original-air-date')[:10])
+        if episode not in channel.episodes:
+            channel.episodes.append(episode)
+    year = (programme.findtext('date') or '')[:4] or clean_title(title)[1]
+    if year.isdecimal():
+        channel.years.add(year)
+
+
+def _list(clues: TitleClues, programme: ET.Element, channel: str, minutes: int) -> None:
+    """Add a programme to the listings shown for its title, and its length"""
+    if minutes:
+        clues.shortest = min(clues.shortest or minutes, minutes)
+    if len(clues.listings) < LISTINGS_KEPT:
+        listing = _listing(programme, channel, minutes)
+        if listing.description not in {kept.description for kept in clues.listings}:
+            clues.listings.append(listing)
+
+
 def read(programmes: Iterable[ET.Element], names: dict[str, str] | None = None) -> dict[str, TitleClues]:
     """The clues of every title, by normalised title. names: the channels', by id"""
     found: dict[str, TitleClues] = {}
@@ -133,36 +167,13 @@ def read(programmes: Iterable[ET.Element], names: dict[str, str] | None = None) 
         key = normalise(title)
         if not key:
             continue
-        hint = _hint(programme, title)
-        clues = found.get(key)
-        if clues is None:
-            clues = found[key] = TitleClues(title, hint)
-        else:
-            clues.hint = clues.hint.merge(hint)
-        if hint.minutes:
-            clues.shortest = min(clues.shortest or hint.minutes, hint.minutes)
-        if len(clues.listings) < LISTINGS_KEPT:
-            key_id = programme.get('channel', '')
-            listing = _listing(programme, (names or {}).get(key_id, ''), hint.minutes)
-            if listing.description not in {kept.description for kept in clues.listings}:
-                clues.listings.append(listing)
-        channel = clues.channels.setdefault(programme.get('channel', ''), Channel())
-        channel.count += 1
-        if len(channel.words) < WORDS_KEPT:
-            channel.words |= content_words(programme.findtext('desc') or '') - set(key.split())
-        season, number = episode_number(programme)
-        channel.numbered |= season is not None
-        if season is not None and season < MAX_SEASON:
-            episode = Episode(season, number, normalise(programme.findtext('sub-title') or ''),
-                              _text_of(programme, 'original-air-date')[:10])
-            if len(channel.episodes) < EPISODES_KEPT and episode not in channel.episodes:
-                channel.episodes.append(episode)
-        year = (programme.findtext('date') or '')[:4] or clean_title(title)[1]
-        if year.isdigit():
-            channel.years.add(year)
-        given = re.search(r'(movie|tv|series)/(\d+)', _text_of(programme, 'themoviedb.org'))
-        if given:
-            reference = f"{'movie' if given[1] == 'movie' else 'tv'}/{given[2]}"
+        hint, channel = _hint(programme, title), programme.get('channel', '')
+        clues = found.setdefault(key, TitleClues(title, hint))
+        clues.hint = clues.hint.merge(hint)
+        _list(clues, programme, (names or {}).get(channel, ''), hint.minutes)
+        _hear(clues.channels.setdefault(channel, Channel()), programme, title)
+        reference = _given_id(programme)
+        if reference:
             ids.setdefault(reference, set()).add(key)
     for reference, titles in ids.items():
         if len(titles) == 1:

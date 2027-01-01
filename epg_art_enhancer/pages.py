@@ -24,6 +24,7 @@ ARTWORK_LETTERS = ('#', *'ABCDEFGHIJKLMNOPQRSTUVWXYZ')  # '#': titles that start
 ARTWORK_PATH = '/artwork'
 DETAILS_PATH = '/details'
 GUIDE_PATH = '/guide'
+HTML = 'text/html'
 TMDB_NOTICE = ('This product uses the TMDB API but is not endorsed or certified by TMDB. '
                'Some pictures come from TVmaze (tvmaze.com).')
 
@@ -190,11 +191,17 @@ copies of pictures, so a change can take a while to show.</p>
 <p><small>{TMDB_NOTICE}</small></p>
 </main>
 </body></html>"""
-    response = web.Response(text=page, content_type='text/html', status=status)
+    response = web.Response(text=page, content_type=HTML, status=status)
     response.headers['Content-Security-Policy'] = (
-        f"default-src 'none'; style-src 'unsafe-inline'; img-src 'self' {artwork.images_origin} {TVMAZE_PICTURES}; "
+        f"default-src 'none'; frame-ancestors 'none'; style-src 'unsafe-inline'; img-src 'self' {artwork.images_origin} {TVMAZE_PICTURES}; "
         "script-src 'self'; connect-src 'self'; form-action 'self'")
     return response
+
+
+def _minutes(shortest: int, longest: int) -> str:
+    if not longest:
+        return ''
+    return f'{longest} min' if shortest == longest else f'{shortest}–{longest} min'
 
 
 def _guide_says(about: dict | None, built: bool) -> str:
@@ -203,9 +210,7 @@ def _guide_says(about: dict | None, built: bool) -> str:
         return '' if not built else '<small class="says">Not in the guide now</small>'
     listing = next((item for item in about['listings'] if item['description']), None) or about['listings'][0]
     kind = {'tv': 'Show', 'movie': 'Probably a movie'}.get(about['media'], '')
-    shortest, longest = about['shortest'], about['longest']
-    length = f'{shortest}–{longest} min' if shortest != longest else f'{longest} min' if longest else ''
-    facts = [kind, about['genre'], length, listing['channel'], listing['year'], listing['episode'], listing['subtitle']]
+    facts = [kind, about['genre'], _minutes(about['shortest'], about['longest']), listing['channel'], listing['year'], listing['episode'], listing['subtitle']]
     said = f'<small class="says">{html.escape(" · ".join(fact for fact in facts if fact))}</small>'
     if listing['description']:
         said += f'<p class="says">{html.escape(shorten(listing["description"], DESCRIPTION_SHOWN, placeholder="…"))}</p>'
@@ -286,38 +291,49 @@ numbers are numbered from {IPTV_NUMBERS} up.</p>
 </div>
 </main>
 </body></html>"""
-    return web.Response(text=page, content_type='text/html', status=status, headers={
-        'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'"})
+    return web.Response(text=page, content_type=HTML, status=status, headers={
+        'Content-Security-Policy': "default-src 'none'; frame-ancestors 'none'; style-src 'unsafe-inline'; form-action 'self'"})
 
 
-async def details_page(request: web.Request) -> web.Response:
-    guide, artwork = request.app[GUIDE], request.app.get(ARTWORK)
-    age, status = guide.age() if guide.source else None, guide.status if guide.source else {}
+def _state(guide: Guide, health: dict) -> str:
+    if guide.age() is None:
+        return 'Still being built'
+    if guide.changing:
+        return 'Being rebuilt'
+    if not health['healthy']:
+        return 'Out of date'
+    return 'Degraded' if health['degraded'] else 'Up to date'
+
+
+def _guide_rows(guide: Guide) -> list[tuple[str, str]]:
+    """What is known of the guide's last build"""
+    age, status, health = guide.age(), guide.status, guide.health()
     built = 'Not built yet' if age is None else time.strftime('%d %b %Y, %H:%M', time.localtime(time.time() - age))
-    health = guide.health()
-    state = ('Being rebuilt' if guide.changing and age is not None
-             else 'Still being built' if age is None else 'Out of date' if not health['healthy']
-             else 'Degraded' if health['degraded'] else 'Up to date')
-    badge = f'<span class="badge{" good" if state == "Up to date" else ""}">{state}</span>'
-    guide_rows = [('State', badge), ('Last built', built)]
+    state = _state(guide, health)
+    good = ' good' if state == 'Up to date' else ''
+    rows = [('State', f'<span class="badge{good}">{state}</span>'), ('Last built', built)]
     if guide.hours:
-        guide_rows.append(('Rebuilt every', f'{guide.hours:g} hours'))
+        rows.append(('Rebuilt every', f'{guide.hours:g} hours'))
     if health.get('source_age_seconds') is not None:
-        guide_rows.append(('Main feed last read', f'{health["source_age_seconds"] // 3600:,} hours ago'))
+        rows.append(('Main feed last read', f'{health["source_age_seconds"] // 3600:,} hours ago'))
     if health.get('future_coverage_hours') is not None:
-        guide_rows.append(('Listings still to come', f'{health["future_coverage_hours"]:,} hours'))
+        rows.append(('Listings still to come', f'{health["future_coverage_hours"]:,} hours'))
     problems = [text for name, text in (('using_cached_source', 'the main feed could not be read'),
                                         ('iptv_problem', 'the IPTV feed could not be read'),
                                         ('artwork_problem', 'artwork could not be prepared')) if health.get(name)]
     if problems:
-        guide_rows.append(('Problems', ', '.join(problems).capitalize()))
+        rows.append(('Problems', ', '.join(problems).capitalize()))
     if 'build_seconds' in status:
-        guide_rows.append(('Last build took', f'{status["build_seconds"]:,} seconds'))
+        rows.append(('Last build took', f'{status["build_seconds"]:,} seconds'))
     counts = [('channels', 'Channels'), ('programmes', 'Programmes'), ('without_picture', 'Without a working picture in the feed'),
               ('filled', 'Given TMDB artwork instead'), ('numbered', 'Episode numbers moved out of titles'),
               ('unclear', 'Pictures that could not be checked')]
-    guide_rows += [(label, f'{status[name]:,}') for name, label in counts if name in status]
-    sections = [('Guide', guide_rows if guide.source else [
+    return rows + [(label, f'{status[name]:,}') for name, label in counts if name in status]
+
+
+async def details_page(request: web.Request) -> web.Response:
+    guide, artwork = request.app[GUIDE], request.app.get(ARTWORK)
+    sections = [('Guide', _guide_rows(guide) if guide.source else [
         ('State', f'No guide: <a href="{GUIDE_PATH}">choose one</a>')])]
     if artwork is not None:
         entries = [e for e in artwork.entries() if '|' not in e['key']]
@@ -346,8 +362,8 @@ async def details_page(request: web.Request) -> web.Response:
 <p><small>{TMDB_NOTICE}</small></p>
 </main>
 </body></html>"""
-    return web.Response(text=page, content_type='text/html',
-                        headers={'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'"})
+    return web.Response(text=page, content_type=HTML,
+                        headers={'Content-Security-Policy': "default-src 'none'; frame-ancestors 'none'; style-src 'unsafe-inline'"})
 
 
 def address(view: dict[str, str]) -> str:

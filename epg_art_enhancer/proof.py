@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import re
 
-from epg_art_enhancer.clues import Channel, TitleClues, content_words
+from epg_art_enhancer.clues import Channel, Episode, TitleClues, content_words
 from epg_art_enhancer.matching import _titles, _year, clean_title, loose, normalise
 from epg_art_enhancer.tmdb import ArtworkError, Tmdb
 
@@ -13,6 +13,14 @@ EPISODES_PROVING = 3  # a channel is a show's when this many of its titles are o
 EPISODES_SHARE = 0.1  # and at least this part of them
 UNNAMED = re.compile(r'(episode|show|part)? ?\d*')  # a title that could be any show's
 DESCRIPTION_LEAD = 2  # and this many more than with any other show or movie of the name
+
+
+def _is_episode(listed: dict, episode: Episode) -> bool:
+    """Whether an episode as TMDB lists it is the guide's: by its title, or by its first air date and number"""
+    if episode.subtitle and normalise(listed.get('name') or '') == episode.subtitle:
+        return True
+    return bool(episode.air_date) and listed.get('air_date') == episode.air_date \
+        and listed.get('episode_number') == episode.number
 
 
 class Proof(Tmdb):
@@ -57,19 +65,13 @@ class Proof(Tmdb):
         score = 1 if ref in clues.tmdb_ids else 0
         if ref.startswith('movie/'):
             year = _year(item)
-            if not said.numbered and year and any(abs(int(year) - int(y)) <= 1 for y in said.years):
-                score += 2
-            return score
+            close = year and any(abs(int(year) - int(y)) <= 1 for y in said.years)
+            return score + 2 if close and not said.numbered else score
         for episode in said.episodes[:3]:
-            if not (episode.subtitle or episode.air_date):
-                continue
-            season = await self._known(f'/{ref}/season/{episode.season}')
-            for listed in (season or {}).get('episodes') or []:
-                if (episode.subtitle and normalise(listed.get('name') or '') == episode.subtitle) or (
-                        episode.air_date and listed.get('air_date') == episode.air_date
-                        and listed.get('episode_number') == episode.number):
+            if episode.subtitle or episode.air_date:
+                season = await self._known(f'/{ref}/season/{episode.season}')
+                if any(_is_episode(listed, episode) for listed in (season or {}).get('episodes') or []):
                     score += 2
-                    break
         return score
 
     async def show_with_episodes(self, name: str, titles: list[str], itself: bool = False) -> dict | None:
@@ -86,19 +88,25 @@ class Proof(Tmdb):
         same = [item for item in found if normalise(name) in _titles(item) or loose(name) in map(loose, _titles(item))]
         ranked = sorted(same, key=lambda i: -(i.get('popularity') or 0))[:PROOF_CANDIDATES]
         for item in ranked:
-            ref = f"tv/{item['id']}"
-            proven: set[str] = set()
-            for season in (await self._known(f'/{ref}') or {}).get('seasons') or []:
-                listed = await self._known(f"/{ref}/season/{season.get('season_number')}")
-                for episode in (listed or {}).get('episodes') or []:
-                    guests = [normalise(g.get('name') or '') for g in episode.get('guest_stars') or []]
-                    proven |= {t for t in wanted - proven if t == normalise(episode.get('name') or '')
-                               or any(' ' in guest and f' {guest} ' in f' {t} ' for guest in guests)}
-                if len(proven) >= needed:
-                    return {'tmdb': ref, 'name': item.get('name') or name}
+            if await self._has_episodes(f"tv/{item['id']}", wanted, needed):
+                return {'tmdb': f"tv/{item['id']}", 'name': item.get('name') or name}
         if ranked and only_numbers:
             return {'tmdb': f"tv/{ranked[0]['id']}", 'name': ranked[0].get('name') or name}
         return None
+
+    async def _has_episodes(self, ref: str, wanted: set[str], needed: float) -> bool:
+        """Whether enough of these titles are a show's episodes' names, or name a guest in one"""
+        proven: set[str] = set()
+        for season in (await self._known(f'/{ref}') or {}).get('seasons') or []:
+            listed = await self._known(f"/{ref}/season/{season.get('season_number')}")
+            for episode in (listed or {}).get('episodes') or []:
+                guests = [f" {guest} " for g in episode.get('guest_stars') or []
+                          if ' ' in (guest := normalise(g.get('name') or ''))]
+                proven |= {t for t in wanted - proven if t == normalise(episode.get('name') or '')
+                           or any(guest in f' {t} ' for guest in guests)}
+            if len(proven) >= needed:
+                return True
+        return False
 
     async def _with_the_seasons(self, current: str, candidates: dict[str, dict], clues: TitleClues) -> str | None:
         """When the present show has none of the guide's seasons, another of its name that does. Feeds number

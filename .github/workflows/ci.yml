@@ -16,4 +16,5 @@ jobs:
       - run: pip install --quiet . ruff coverage
       - run: ruff check .
       - run: coverage run -m unittest && coverage report
+      - run: sh -n setup.sh
       - run: docker build .

@@ -12,7 +12,7 @@ from aiohttp import web
 from epg_art_enhancer import __version__, sources
 from epg_art_enhancer.artwork import Artwork
 from epg_art_enhancer.cache import Retention
-from epg_art_enhancer.feeds import NameCache
+from epg_art_enhancer.feeds import NameCache, is_web
 from epg_art_enhancer.guide import Guide
 from epg_art_enhancer.web import RequestLog, create_app
 
@@ -34,7 +34,7 @@ def _address(env, name: str, required: bool = True) -> str:
     value = (env.get(name) or '').strip()
     if not value and not required:
         return ''
-    if not value.startswith(('http://', 'https://')):
+    if not is_web(value):
         raise SystemExit(f'Set {name} to an http or https address')
     return value
 
@@ -51,13 +51,15 @@ def build_app(env=os.environ) -> web.Application:
     folder = Path(env.get('DATA_DIR') or 'data')
     try:
         folder.mkdir(parents=True, exist_ok=True)
-        with tempfile.TemporaryFile(dir=folder):
-            pass
+        tempfile.TemporaryFile(dir=folder).close()
     except OSError as error:
         raise SystemExit(f'DATA_DIR {folder} cannot be written: {error}') from None
     key = (env.get('TMDB_API_KEY') or '').strip()
     artwork = Artwork(key, folder / 'artwork', retention=retention) if key else None
     guide = Guide(folder, source, public, artwork, iptv=iptv)
+    if guide.source and not source and not public:  # chosen on the page, before PUBLIC_URL was taken out
+        log.error('The chosen guide needs PUBLIC_URL, for its picture links: serving artwork only until it is set')
+        guide.source = ''
     if guide.source:
         _address(env, 'PUBLIC_URL')  # picture links in the guide start with it
         log.info('The guide comes from %s', sources.name(guide.source))

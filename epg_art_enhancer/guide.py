@@ -21,6 +21,7 @@ from epg_art_enhancer.shows import Shows
 log = logging.getLogger(__name__)
 # the guide is unhealthy with less of the main feed than this still to come
 MIN_COVER_SECONDS = 3 * 3600
+SOURCE_COPY = 'source.xml'  # the main feed as last read
 MAX_GUIDE_AGE_SECONDS = 2 * feeds.DAY
 
 
@@ -85,7 +86,7 @@ class Guide:
         now, age = time.time(), self.age()
         covered = self.status.get('covered_until')
         try:
-            source_age = int(now - (self.folder / 'source.xml').stat().st_mtime)  # written only when read anew
+            source_age = int(now - (self.folder / SOURCE_COPY).stat().st_mtime)  # written only when read anew
         except OSError:
             source_age = None
         healthy = (age is not None and age < MAX_GUIDE_AGE_SECONDS
@@ -105,7 +106,7 @@ class Guide:
         data, _ = await self._try(wanted)
         async with self._reading:
             # the old guide's copy must not stand in for this one, or be compared with it
-            await asyncio.to_thread(feeds.write, self.folder / 'source.xml', data)
+            await asyncio.to_thread(feeds.keep, self.folder / SOURCE_COPY, wanted, data)
             if address:
                 self.choice.save(address)
             else:
@@ -123,7 +124,7 @@ class Guide:
             data, _ = await self._try(address)
         async with self._reading:
             if data:
-                await asyncio.to_thread(feeds.write, self.folder / 'iptv.xml', data)
+                await asyncio.to_thread(feeds.keep, self.folder / 'iptv.xml', address, data)
             self.iptv_choice.save(address)
             self.iptv, self.changing = address, bool(self.source)
         log.info('The IPTV guide now comes from %s', sources.host(address) if address else 'nowhere')
@@ -143,7 +144,7 @@ class Guide:
 
     def _merge(self) -> tuple[ET.Element, int]:
         cached = self._cached = {'using_cached_source': False, 'iptv_problem': False}
-        tree = feeds.read(self.source, self.folder / 'source.xml', self.retrieve,
+        tree = feeds.read(self.source, self.folder / SOURCE_COPY, self.retrieve,
                           lambda: cached.update(using_cached_source=True))
         self._covered = feeds.covered_until(tree)  # of the main feed alone
         if self.iptv:
@@ -210,6 +211,7 @@ class Guide:
         if self.artwork:
             try:
                 await self.artwork.prepare(self.clues)
+                extra['artwork_problem'] = self.artwork.silent
             except Exception:  # posters are extra: the guide goes out with the matches there are
                 log.warning('Artwork could not be prepared', exc_info=True)
                 extra['artwork_problem'] = True

@@ -28,7 +28,7 @@ function minutes(shortest, longest) {
 
 // What the guide says of the title, to compare the results with: show or movie, how long it is on for, and its listings
 function guideSays(guide) {
-  const kind = guide.media === 'tv' ? 'Show' : guide.media === 'movie' ? 'Probably a movie' : 'Show or movie: not clear';
+  const kind = { tv: 'Show', movie: 'Probably a movie' }[guide.media] || 'Show or movie: not clear';
   const facts = [kind, guide.genre, guide.longest ? 'on for ' + minutes(guide.shortest, guide.longest) : '',
     guide.times === 1 ? 'listed once' : `listed ${guide.times} times`].filter(Boolean);
   const nodes = [element('strong', 'Your guide says'), ' ', element('small', facts.join(' · '))];
@@ -43,9 +43,14 @@ function guideSays(guide) {
 }
 
 function lengthText(media, length) {
-  const seasons = length.seasons ? `${length.seasons} season${length.seasons === 1 ? '' : 's'}` : '';
-  const time = length.minutes ? `${length.minutes} min${media === 'tv' ? ' an episode' : ''}` : '';
-  return [seasons, time].filter(Boolean).map(part => ' · ' + part).join('');
+  const parts = [];
+  if (length.seasons) {
+    parts.push(length.seasons === 1 ? '1 season' : `${length.seasons} seasons`);
+  }
+  if (length.minutes) {
+    parts.push(`${length.minutes} min` + (media === 'tv' ? ' an episode' : ''));
+  }
+  return parts.map(part => ' · ' + part).join('');
 }
 
 function hidden(name, value) {

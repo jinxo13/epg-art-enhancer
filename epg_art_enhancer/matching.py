@@ -21,15 +21,22 @@ SPELLINGS = {'neighbour': 'neighbor', 'neighbours': 'neighbors', 'neighbourhood'
 SHORTER_WORDS = (3, 2)  # the shorter forms: the title's first words
 SHOPPING = re.compile(r'\b(home shopping|infomercials?|tv shop|global shop)\b')
 # "Name (2015)", "Name AU": a feed's way of telling versions apart, not part of the show's name
-SUFFIX = re.compile(r'\s*\((?P<year>(?:19|20)\d\d)\)$| (?:AU|UK|US|NZ)$')
+SUFFIX = re.compile(r'\((?P<year>(?:19|20)\d\d)\)$| (?:AU|UK|US|NZ)$')
+ACCENTS_END = '\u036f'  # Latin letters and the accents on them come before this
 PREFIX_REST_WORDS = 3  # what is left after a possessive prefix must be this long to be looked up on its own
+
+
+def _compared(character: str) -> str:
+    """A character of a decomposed title as compared: letters and digits of any script, but no Latin accents"""
+    if character.isascii():
+        return character if character.isalnum() else ' '
+    return character if character > ACCENTS_END and unicodedata.category(character)[0] in 'LMN' else ''
 
 
 def normalise(title: str) -> str:
     """A title as compared: lower case, no accents or punctuation, '&' as 'and', single spaces"""
-    text = unicodedata.normalize('NFKD', title or '').encode('ascii', 'ignore').decode().casefold()
-    text = text.replace('&', ' and ')
-    return ' '.join(re.sub(r'[^a-z0-9]+', ' ', text).split())
+    text = unicodedata.normalize('NFKD', title or '').replace('&', ' and ')
+    return ' '.join(unicodedata.normalize('NFC', ''.join(map(_compared, text))).casefold().split())
 
 
 @dataclass(frozen=True)

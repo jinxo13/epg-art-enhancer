@@ -158,7 +158,7 @@ async def artwork_still(request: web.Request) -> web.StreamResponse:
 async def artwork_person(request: web.Request) -> web.Response:
     """Where to read about an actor (Artwork.person_link), by the id the details give, as JSON"""
     artwork, person = request.app.get(ARTWORK), request.query.get('id', '')
-    if artwork is None or not re.fullmatch(r'[0-9]{1,10}', person):
+    if artwork is None or not re.fullmatch(r'\d{1,10}', person, re.ASCII):
         raise web.HTTPNotFound()
     return web.json_response({'link': await artwork.person_link(int(person))})
 
@@ -241,7 +241,7 @@ async def artwork_search(request: web.Request) -> web.Response:
 
 async def artwork_lengths(request: web.Request) -> web.Response:
     """How long the shows and movies found are, asked for once they are shown: each takes a request to TMDB"""
-    references = [r for r in request.query.get('tmdb', '').split(',') if re.fullmatch(r'(tv|movie)/[0-9]{1,10}', r)]
+    references = [r for r in request.query.get('tmdb', '').split(',') if re.fullmatch(r'(tv|movie)/\d{1,10}', r, re.ASCII)]
     return web.json_response(await request.app[ARTWORK].lengths(references[:ARTWORK_SEARCH_ROWS]))
 
 

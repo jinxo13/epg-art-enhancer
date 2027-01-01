@@ -1,4 +1,6 @@
 .env
+.env.new
+setup.log
 data/
 __pycache__/
 *.pyc

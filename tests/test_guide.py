@@ -488,9 +488,14 @@ class SettingsTests(unittest.IsolatedAsyncioTestCase):
     def test_a_guide_needs_a_public_address(self):
         with self.assertRaisesRegex(SystemExit, 'PUBLIC_URL'):
             build_app({**self.settings, 'PUBLIC_URL': ''})
+
+    async def test_a_chosen_guide_without_a_public_address_leaves_the_artwork(self):
         Choice(Path(self.settings['DATA_DIR']) / 'chosen-guide.json').save('http://chosen.example.lan')
-        with self.assertRaisesRegex(SystemExit, 'PUBLIC_URL'):
-            build_app({'DATA_DIR': self.settings['DATA_DIR']})
+        with self.assertLogs(level='ERROR'):
+            app = build_app({'DATA_DIR': self.settings['DATA_DIR']})
+        async with TestClient(TestServer(app)) as client:
+            self.assertEqual((await client.get('/health')).status, 200)
+            self.assertEqual((await client.get('/guide.xml')).status, 404)
 
     async def test_without_a_source_only_artwork_is_served(self):
         app = build_app({'DATA_DIR': self.settings['DATA_DIR']})
@@ -499,6 +504,8 @@ class SettingsTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual((health.status, (await health.json())['guide']), (200, False))
             self.assertEqual((await client.get('/guide.xml')).status, 404)
             self.assertEqual((await client.get('/details')).status, 200)
+            for page in ('/details', '/guide'):  # no other site may frame a page without a login
+                self.assertIn("frame-ancestors 'none'", (await client.get(page)).headers['Content-Security-Policy'])
 
     def test_wrong_settings_are_named(self):
         for name, value in (('HOURS', '-1'), ('HOURS', '0'), ('HOURS', 'nan'), ('HOURS', 'often'),

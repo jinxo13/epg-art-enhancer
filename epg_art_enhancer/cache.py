@@ -55,11 +55,17 @@ class Store:
             data = json.loads(self.path.read_text(encoding='utf-8'))
         except FileNotFoundError:
             return
-        except (OSError, ValueError) as error:
+        except OSError as error:
             logger.warning('Ignoring the artwork index %s: %s', self.path, error)
             return
+        except ValueError:
+            data = None
         if isinstance(data, dict):
             self.entries = {k: v for k, v in data.items() if isinstance(v, dict)}
+            return
+        aside = self.path.with_name(self.path.name + '.damaged')  # it can hold the user's choices: never write over it
+        os.replace(self.path, aside)
+        logger.warning('The artwork index is damaged. It was moved to %s, and a new one is made', aside)
 
     def _snapshot(self) -> tuple[int, dict]:
         self._taken += 1

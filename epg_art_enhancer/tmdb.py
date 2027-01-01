@@ -16,6 +16,7 @@ TMDB_IMAGES = 'https://image.tmdb.org/t/p/'
 TMDB_SITE = 'https://www.themoviedb.org'
 LOOKUPS_AT_ONCE = 4
 TMDB_RETRY_SECONDS = (2, 5)  # waits after TMDB says to slow down
+GIVE_UP = 8  # requests in a row without an answer: ask no more while the guide is being prepared
 REFERENCE = re.compile(r'(?:themoviedb\.org/)?(tv|movie)/(\d+)', re.IGNORECASE)
 
 
@@ -94,6 +95,13 @@ def tmdb_link(entry: dict) -> str | None:
 
 class Tmdb:
     """The requests. Whoever uses this sets _key, _api, _retry, _calls, _folder and _http"""
+    _batch = False  # the guide is being prepared
+    _unanswered = 0  # requests in a row
+
+    @property
+    def silent(self) -> bool:
+        """Whether TMDB has stopped answering"""
+        return self._unanswered >= GIVE_UP
 
     # ---- TMDB ----
     async def _search(self, title: str) -> list[dict]:
@@ -108,13 +116,17 @@ class Tmdb:
             params = {**params, 'api_key': self._key}
         for wait in (*self._retry, None):
             async with self._calls:
+                if self._batch and self.silent:  # the guide must not wait for each title to time out
+                    raise ArtworkError('TMDB does not answer')
                 try:
                     async with self._session().get(self._api + path, params=params, headers=headers) as response:
+                        self._unanswered = 0
                         if response.status == 200:
                             return await response.json()
                         if response.status != 429 or wait is None:
                             raise ArtworkError(f'TMDB answered HTTP {response.status}')
                 except (TimeoutError, aiohttp.ClientError, ValueError) as error:
+                    self._unanswered += 1
                     raise ArtworkError(f'TMDB did not answer ({type(error).__name__})') from None
             await asyncio.sleep(wait)
         raise ArtworkError('TMDB did not answer')

@@ -28,7 +28,8 @@ get their own picture.
 The `/guide` page offers xmltv.net's Australian guides and takes the address of any other XMLTV guide. The new guide is
 read first, and refused if it isn't one; then the guide is rebuilt, and players get the last one until that is done.
 The choice is kept in the data folder and goes before `SOURCE_URL`; the page has a button to go back to that.
-The page shows the addresses in use. It has no login, so a password, user name or key in an address is masked.
+The page shows the addresses in use. It has no login, so these parts of an address are masked: a login before the server's name, a
+parameter for a user name, password or key, and a long key. A short name or password in the path is not.
 
 The page can also add the guide of your IPTV channels, such as the EPG address that Dispatcharr gives. A channel whose
 id is a number also gets 1000 plus that as its number, to pair by in your player or PVR. Ids that don't change with the
@@ -75,6 +76,20 @@ Your own choices are never deleted. A matched show's picture is checked for chan
 
 `docker compose logs -f` shows each build, each match and each request: the caller's address, the request, the
 answer, its size, the time taken and the program that asked. `LOG_LEVEL=WARNING` keeps only problems.
+
+## Setting up by hand
+
+```bash
+cp .env.example .env
+mkdir -p data
+```
+
+In `.env`, set `BIND_ADDRESS` (this computer's address on your network) and `TMDB_API_KEY`. If your user id is not 1000
+(`id -u`), set `PUID` and `PGID` too. Then start it, and choose your guide at `http://<server>:5006/guide`:
+
+```bash
+docker compose up -d --build
+```
 
 ## Tests
 

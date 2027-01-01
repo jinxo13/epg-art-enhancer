@@ -6,22 +6,22 @@ the guide.
 
 ## Quick start
 
-You need Docker with Compose and a free [TMDB API key](https://www.themoviedb.org/settings/api).
+You need Docker with Compose, and a free [TMDB API key](https://www.themoviedb.org/settings/api). FetchTVWeb already
+starts its own copy, so with that you need none of this.
 
 ```bash
-cp .env.example .env
-mkdir -p data
+git clone https://github.com/jinxo13/epg-art-enhancer.git
+cd epg-art-enhancer
+./setup.sh
 ```
 
-In `.env`, set `BIND_ADDRESS` (this computer's address on your network) and `TMDB_API_KEY`. Then:
+It asks for the key and this computer's address, fills in `.env` and starts the server. The first build takes a few
+minutes. It works on Linux, a Mac, or Windows with WSL. Run it again after updating the code, or to add something you
+skipped. To do it by hand, see [Details](docs/details.md#setting-up-by-hand).
 
-```bash
-docker compose up -d --build
-```
-
-**Then choose your TV guide** at `http://<server>:5006/guide`. There is no default: until you choose, there is artwork
-but no guide. Pick your area in Australia, or enter the address of any other XMLTV guide. FetchTVWeb can pick it for
-you, when your box makes the area clear. The first build takes several minutes.
+**Then choose your TV guide** at the address it shows, `http://<server>:5006/guide`. There is no default: until you
+choose, there is artwork but no guide. Pick your area in Australia, or enter the address of any other XMLTV guide.
+FetchTVWeb can pick it for you, when your box makes the area clear.
 
 ## IPTV channels
 
