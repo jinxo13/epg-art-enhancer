@@ -1,5 +1,6 @@
 """What FetchTVWeb's Setup page can do: give a TMDB key, and see who reads the guide"""
 import logging
+import os
 import stat
 import tempfile
 import unittest
@@ -13,7 +14,7 @@ from epg_art_enhancer.__main__ import build_app
 from epg_art_enhancer.artwork import Artwork
 from epg_art_enhancer.guide import Guide
 from epg_art_enhancer.tmdb import credentials
-from epg_art_enhancer.web import create_app
+from epg_art_enhancer.web import _note_reader, create_app
 
 TOKEN = 'made-up-setup-token'
 GOOD = '0123456789abcdef0123456789abcdef'
@@ -141,6 +142,17 @@ class ReaderTests(Case):
         (self.folder / 'readers.json').write_text('[1]')
         found = await (await (await self.serve(TOKEN)).get('/guide.json', headers=AUTH)).json()
         self.assertEqual(found['readers'], {})
+
+    def test_one_who_reads_often_is_still_saved_now_and_then(self):
+        saved = self.folder / 'readers.json'
+        readers = {}
+        _note_reader(self.folder, readers, '192.0.2.20')
+        first = saved.read_text()
+        _note_reader(self.folder, readers, '192.0.2.20')  # again at once: nothing written
+        self.assertEqual(saved.read_text(), first)
+        os.utime(saved, (0, 0))  # saved long ago, though read a moment ago
+        _note_reader(self.folder, readers, '192.0.2.20')
+        self.assertNotEqual(saved.read_text(), first)
 
     async def test_the_iptv_guide_is_taken_as_json(self):
         reply = await self.client.post('/guide.json', json={'action': 'iptv', 'url': ''})

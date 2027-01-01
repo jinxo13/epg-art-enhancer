@@ -84,10 +84,12 @@ def _note_reader(folder: Path, readers: dict, address: str) -> None:
     readers[address] = now
     while len(readers) > MAX_READERS:
         del readers[next(iter(readers))]  # the one longest ago
-    if now - before < SAVE_READERS_AFTER:
-        return
+    saved = folder / READERS_FILE
     try:
-        (folder / READERS_FILE).write_text(json.dumps(readers))
+        # by when it was last saved, not last read: one that reads often is still saved now and then
+        if before and saved.exists() and now - saved.stat().st_mtime < SAVE_READERS_AFTER:
+            return
+        saved.write_text(json.dumps(readers))
     except OSError as error:
         log.warning('Who reads the guide could not be saved: %s', error)
 
