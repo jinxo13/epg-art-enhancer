@@ -93,6 +93,16 @@ def tmdb_link(entry: dict) -> str | None:
     return f'{TMDB_SITE}/{reference}'
 
 
+def credentials(key: str, params: dict) -> tuple[dict, dict]:
+    """A request's parameters and headers, with the key where its kind goes"""
+    headers = {'Accept': 'application/json'}
+    if key.startswith('eyJ'):  # an API read access token
+        headers['Authorization'] = f'Bearer {key}'
+    else:  # an API key
+        params = {**params, 'api_key': key}
+    return params, headers
+
+
 class Tmdb:
     """The requests. Whoever uses this sets _key, _api, _retry, _calls, _folder and _http"""
     _batch = False  # the guide is being prepared
@@ -109,11 +119,7 @@ class Tmdb:
         return answer.get('results') or []
 
     async def _get(self, path: str, params: dict) -> dict:
-        headers = {'Accept': 'application/json'}
-        if self._key.startswith('eyJ'):  # an API read access token
-            headers['Authorization'] = f'Bearer {self._key}'
-        else:  # an API key
-            params = {**params, 'api_key': self._key}
+        params, headers = credentials(self._key, params)
         for wait in (*self._retry, None):
             async with self._calls:
                 if self._batch and self.silent:  # the guide must not wait for each title to time out

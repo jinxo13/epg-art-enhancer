@@ -139,6 +139,12 @@ class Artwork(Proof):
         self._failures = 0  # titles TMDB or TVmaze could not answer about in the last prepare
         self._store.load()
 
+    def use_key(self, key: str) -> None:
+        """Another TMDB key from now on: titles that could not be looked up are tried again"""
+        self._key = key
+        self._failed.clear()
+        self._unanswered = 0
+
     def open(self) -> None:
         """Start the HTTP session (inside the event loop)"""
         self._http = aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=20))

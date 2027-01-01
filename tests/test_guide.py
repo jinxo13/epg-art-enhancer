@@ -514,9 +514,12 @@ class SettingsTests(unittest.IsolatedAsyncioTestCase):
             with self.subTest(name=name, value=value), self.assertRaisesRegex(SystemExit, name):
                 build_app({**self.settings, name: value})
 
-    def test_without_a_key_there_is_no_artwork(self):
-        app = build_app({**self.settings, 'HOURS': '1'})
-        self.assertNotIn('/artwork', {r.canonical for r in app.router.resources()})
+    async def test_without_a_key_there_is_no_artwork(self):
+        client = TestClient(TestServer(build_app(self.settings)))
+        await client.start_server()
+        self.addAsyncCleanup(client.close)
+        self.assertEqual((await client.get('/artwork')).status, 404)
+        self.assertEqual((await client.get('/artwork/poster?title=News')).status, 404)
 
 
 if __name__ == '__main__':

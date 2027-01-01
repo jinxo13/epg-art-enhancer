@@ -10,6 +10,8 @@ services:
       IPTV_URL: ${IPTV_URL:-}
       PUBLIC_URL: ${PUBLIC_URL:-http://${BIND_ADDRESS}:${HOST_PORT:-5006}}
       TMDB_API_KEY: ${TMDB_API_KEY:-}
+      # Lets FetchTVWeb's Setup page give the key
+      SETUP_TOKEN: ${SETUP_TOKEN:-}
       HOURS: ${HOURS:-6}
       KEEP_MATCH_DAYS: ${KEEP_MATCH_DAYS:-180}
       KEEP_MISS_DAYS: ${KEEP_MISS_DAYS:-7}

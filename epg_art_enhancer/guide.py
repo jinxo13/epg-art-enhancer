@@ -51,6 +51,12 @@ class Guide:
         self._cached: dict[str, bool] = {}
         self.hours: float = 0  # how often it is rebuilt
 
+    def use_artwork(self, artwork: Artwork) -> None:
+        """Pictures from now on, and build the guide again with them"""
+        self.artwork, self.shows = artwork, Shows(self.folder, artwork)
+        self.changing = bool(self.source)
+        self._wake.set()
+
     def hint(self, title: str) -> Hint | None:
         found = self.clues.get(normalise(title))
         return found.hint if found else None
@@ -82,7 +88,8 @@ class Guide:
         """The last build's counts, with how fresh the guide and its feed are. Unhealthy: no recent guide, or
         hardly any listings still to come. Degraded: built, but without something it should have had."""
         if not self.source:  # artwork only: there is no guide to go stale
-            return {'healthy': True, 'degraded': False, 'guide': False, **(self.artwork.counts() if self.artwork else {})}
+            return {'healthy': True, 'degraded': False, 'guide': False, 'artwork': bool(self.artwork),
+                    **(self.artwork.counts() if self.artwork else {})}
         now, age = time.time(), self.age()
         covered = self.status.get('covered_until')
         try:
@@ -92,7 +99,8 @@ class Guide:
         healthy = (age is not None and age < MAX_GUIDE_AGE_SECONDS
                    and (covered is None or covered - now > MIN_COVER_SECONDS))
         degraded = any(self.status.get(k) for k in ('using_cached_source', 'iptv_problem', 'artwork_problem'))
-        return dict(self.status, healthy=healthy, degraded=degraded, age_seconds=None if age is None else int(age),
+        return dict(self.status, healthy=healthy, degraded=degraded, artwork=bool(self.artwork),
+                    age_seconds=None if age is None else int(age),
                     source_age_seconds=source_age,
                     future_coverage_hours=None if covered is None else max(0, int((covered - now) // 3600)))
 

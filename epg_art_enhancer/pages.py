@@ -9,15 +9,15 @@ from urllib.parse import urlencode
 from aiohttp import web
 
 from epg_art_enhancer import __version__, sources
-from epg_art_enhancer.artwork import Artwork
 from epg_art_enhancer.feeds import IPTV_NUMBERS
 from epg_art_enhancer.guide import Guide
 from epg_art_enhancer.matching import normalise
+from epg_art_enhancer.remote_setup import Pictures
 from epg_art_enhancer.tmdb import tmdb_link
 from epg_art_enhancer.tvmaze import PICTURES as TVMAZE_PICTURES
 
 GUIDE = web.AppKey('guide', Guide)
-ARTWORK = web.AppKey('artwork', Artwork)
+ARTWORK = web.AppKey('artwork', Pictures)
 ARTWORK_PAGE_ROWS = 100
 DESCRIPTION_SHOWN = 200  # characters, in the list of titles
 ARTWORK_LETTERS = ('#', *'ABCDEFGHIJKLMNOPQRSTUVWXYZ')  # '#': titles that start with a digit
@@ -139,7 +139,7 @@ def _page_links(view: dict[str, str], page: int, pages: int) -> str:
 
 
 def artwork_html(request: web.Request, view: dict[str, str], error: str = '', status: int = 200) -> web.Response:
-    artwork = request.app[ARTWORK]
+    artwork = request.app[ARTWORK].current
     entries = [e for e in artwork.entries() if '|' not in e['key']]  # variants follow their title
     query = view.get('q', '')
     wanted = normalise(query)
@@ -332,7 +332,7 @@ def _guide_rows(guide: Guide) -> list[tuple[str, str]]:
 
 
 async def details_page(request: web.Request) -> web.Response:
-    guide, artwork = request.app[GUIDE], request.app.get(ARTWORK)
+    guide, artwork = request.app[GUIDE], request.app[ARTWORK].current
     sections = [('Guide', _guide_rows(guide) if guide.source else [
         ('State', f'No guide: <a href="{GUIDE_PATH}">choose one</a>')])]
     if artwork is not None:

@@ -4,6 +4,9 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
+import time
+from collections.abc import Callable
+from functools import partial
 from pathlib import Path
 from urllib.parse import parse_qsl
 
@@ -24,12 +27,16 @@ from epg_art_enhancer.pages import (
     details_page,
     guide_html,
 )
-from epg_art_enhancer.sources import GUIDES, name
-from epg_art_enhancer.tmdb import ArtworkError
+from epg_art_enhancer.remote_setup import Pictures, authorised, set_key
+from epg_art_enhancer.sources import GUIDES, host, name
+from epg_art_enhancer.tmdb import TMDB_API, ArtworkError
 
 log = logging.getLogger(__name__)
 ARTWORK_SEARCH_ROWS = 20
 ARTWORK_SCRIPT = Path(__file__).parent / 'static' / 'artwork.js'
+TOKEN = web.AppKey('token', str)
+READERS = web.AppKey('readers', dict)  # who has read the guide, by address: when
+MAX_READERS = 20
 
 
 # ---- the request log ----
@@ -52,6 +59,12 @@ async def guide_xml(request: web.Request) -> web.StreamResponse:
         return web.Response(status=404, text=f'There is no guide: choose one at {GUIDE_PATH}\n')
     if not guide.path.exists():
         return web.Response(status=503, text='The guide is still being built\n')
+    if request.method == 'GET':
+        readers = request.app[READERS]
+        readers.pop(request.remote, None)
+        readers[request.remote] = time.time()
+        while len(readers) > MAX_READERS:
+            del readers[next(iter(readers))]  # the one longest ago
     return web.FileResponse(guide.path, headers={'Content-Type': 'application/xml'})
 
 
@@ -62,7 +75,11 @@ async def guide_page(request: web.Request) -> web.Response:
 async def guide_json(request: web.Request) -> web.Response:
     """The guide in use and those offered, for FetchTVWeb's settings; its address is never given: it can hold a login"""
     guide = request.app[GUIDE]
+    # who reads the guide is told only to the Setup page
+    readers = {'readers': {address: int(time.time() - when) for address, when in request.app[READERS].items()}} \
+        if authorised(request, request.app[TOKEN]) else {}
     return web.json_response({
+        **readers, 'iptv': host(guide.iptv) if guide.iptv else '',
         'guide': name(guide.source) if guide.source else '', 'chosen': bool(guide.source) and guide.source != guide.setting,
         'setting': name(guide.setting) if guide.setting else '', 'changing': guide.changing,
         'can_change': bool(guide.public_url), 'guides': list(GUIDES)}, headers={'Cache-Control': 'no-store'})
@@ -75,7 +92,7 @@ async def guide_json_change(request: web.Request) -> web.Response:
     except ValueError:
         form = None
     try:
-        await request.app[GUIDE].change_source(_wanted(request.app[GUIDE], form if isinstance(form, dict) else {}))
+        await _change(request.app[GUIDE], form if isinstance(form, dict) else {})
     except SourceError as error:
         return web.json_response({'error': str(error)}, status=400)
     return await guide_json(request)
@@ -96,20 +113,24 @@ def _wanted(guide: Guide, form) -> str:
     raise SourceError('Unknown guide')
 
 
+async def _change(guide: Guide, form) -> None:
+    """Another guide, or the IPTV guide to add or no longer to"""
+    if form.get('action') == 'iptv':
+        address = str(form.get('url', '')).strip()
+        if not address:
+            raise SourceError('Enter the address of an IPTV guide')
+        await guide.change_iptv(address)
+    elif form.get('action') == 'iptv-none':
+        await guide.change_iptv('')
+    else:
+        await guide.change_source(_wanted(guide, form))
+
+
 async def guide_change(request: web.Request) -> web.StreamResponse:
     """The guide to build on: one of those offered, one entered by address, or the one in the settings. Or the IPTV guide
     to add to it, or no longer to."""
-    guide, form = request.app[GUIDE], await request.post()
     try:
-        if form.get('action') == 'iptv':
-            address = str(form.get('url', '')).strip()
-            if not address:
-                raise SourceError('Enter the address of an IPTV guide')
-            await guide.change_iptv(address)
-        elif form.get('action') == 'iptv-none':
-            await guide.change_iptv('')
-        else:
-            await guide.change_source(_wanted(guide, form))
+        await _change(request.app[GUIDE], await request.post())
     except SourceError as error:
         return guide_html(request, str(error), status=400)
     raise web.HTTPSeeOther(GUIDE_PATH)
@@ -132,7 +153,7 @@ def _hint(request: web.Request, title: str) -> Hint | None:
 
 
 async def artwork_image(request: web.Request) -> web.StreamResponse:
-    artwork, title = request.app.get(ARTWORK), request.query.get('title', '')
+    artwork, title = request.app[ARTWORK].current, request.query.get('title', '')
     if artwork is None or not title:
         raise web.HTTPNotFound()
     file = await artwork.image(title, request.match_info['kind'], _hint(request, title),
@@ -144,7 +165,7 @@ async def artwork_image(request: web.Request) -> web.StreamResponse:
 
 async def artwork_still(request: web.Request) -> web.StreamResponse:
     """A picture from the episode itself (Artwork.still), or 404"""
-    artwork, title = request.app.get(ARTWORK), request.query.get('title', '')
+    artwork, title = request.app[ARTWORK].current, request.query.get('title', '')
     if artwork is None or not title:
         raise web.HTTPNotFound()
     file = await artwork.still(title, request.query.get('season', ''), request.query.get('episode', ''),
@@ -157,7 +178,7 @@ async def artwork_still(request: web.Request) -> web.StreamResponse:
 
 async def artwork_person(request: web.Request) -> web.Response:
     """Where to read about an actor (Artwork.person_link), by the id the details give, as JSON"""
-    artwork, person = request.app.get(ARTWORK), request.query.get('id', '')
+    artwork, person = request.app[ARTWORK].current, request.query.get('id', '')
     if artwork is None or not re.fullmatch(r'\d{1,10}', person, re.ASCII):
         raise web.HTTPNotFound()
     return web.json_response({'link': await artwork.person_link(int(person))})
@@ -165,7 +186,7 @@ async def artwork_person(request: web.Request) -> web.Response:
 
 async def artwork_details(request: web.Request) -> web.Response:
     """What TMDB says about a title's show or movie, as JSON (Artwork.details), or 404"""
-    artwork, title = request.app.get(ARTWORK), request.query.get('title', '')
+    artwork, title = request.app[ARTWORK].current, request.query.get('title', '')
     details = None
     if artwork is not None and title:
         details = await artwork.details(title, _hint(request, title), request.query.get('key', ''))
@@ -196,7 +217,16 @@ async def artwork_script(_request: web.Request) -> web.Response:
     return web.Response(body=script, content_type='text/javascript', charset='utf-8')
 
 
+def _artwork(request: web.Request) -> Artwork:
+    """For what cannot be done without it"""
+    current = request.app[ARTWORK].current
+    if current is None:
+        raise web.HTTPNotFound(text='There is no artwork: a TMDB key is needed\n')
+    return current
+
+
 async def artwork_page(request: web.Request) -> web.Response:
+    _artwork(request)
     return artwork_html(request, _view(request.query))
 
 
@@ -210,7 +240,7 @@ async def artwork_change(request: web.Request) -> web.StreamResponse:
     form = await request.post()
     title, action = str(form.get('title', '')).strip(), form.get('action')
     shown = _view(dict(parse_qsl(str(form.get('view', '')))))  # kept after the change
-    artwork = request.app[ARTWORK]
+    artwork = _artwork(request)
     if not normalise(title):
         raise web.HTTPBadRequest(text='No title')
     if action == 'set':
@@ -232,7 +262,7 @@ async def artwork_search(request: web.Request) -> web.Response:
     """TMDB's shows and movies for the dialog on the artwork page"""
     hint = request.app[GUIDE].hint(request.query.get('title', ''))
     try:
-        results = await request.app[ARTWORK].search(request.query.get('q', ''), hint)
+        results = await _artwork(request).search(request.query.get('q', ''), hint)
     except ArtworkError as error:
         return web.json_response({'error': str(error)}, status=502)
     return web.json_response({'results': results[:ARTWORK_SEARCH_ROWS],
@@ -242,26 +272,28 @@ async def artwork_search(request: web.Request) -> web.Response:
 async def artwork_lengths(request: web.Request) -> web.Response:
     """How long the shows and movies found are, asked for once they are shown: each takes a request to TMDB"""
     references = [r for r in request.query.get('tmdb', '').split(',') if re.fullmatch(r'(tv|movie)/\d{1,10}', r, re.ASCII)]
-    return web.json_response(await request.app[ARTWORK].lengths(references[:ARTWORK_SEARCH_ROWS]))
+    return web.json_response(await _artwork(request).lengths(references[:ARTWORK_SEARCH_ROWS]))
 
 
 async def _running(app: web.Application, hours: float):
-    artwork = app.get(ARTWORK)
-    if artwork is not None:
-        artwork.open()
+    pictures = app[ARTWORK]
+    if pictures.current is not None:
+        pictures.current.open()
     task = asyncio.create_task(app[GUIDE].loop(hours)) if hours else None
     yield
     if task:
         task.cancel()
         await asyncio.gather(task, return_exceptions=True)
-    if artwork is not None:
-        await artwork.close()
+    await pictures.close()
 
 
-def create_app(guide: Guide, artwork: Artwork | None, hours: float = 0) -> web.Application:
-    """hours: how often to rebuild the guide; 0 builds nothing (the caller does)"""
+def create_app(guide: Guide, artwork: Artwork | None, hours: float = 0, token: str = '',
+               make_artwork: Callable[[str], Artwork] | None = None, api_url: str = TMDB_API) -> web.Application:
+    """hours: how often to rebuild the guide; 0 builds nothing (the caller does). token: lets the Setup page give a
+    TMDB key, with make_artwork to start the artwork if there was none"""
     app = web.Application(middlewares=[same_site])
-    app[GUIDE] = guide
+    app[GUIDE], app[TOKEN], app[READERS] = guide, token, {}
+    app[ARTWORK] = pictures = Pictures(artwork, guide, make_artwork, api_url)
     app.add_routes([web.get('/guide.xml', guide_xml), web.get('/health', health),
                     web.get(DETAILS_PATH, details_page), web.get(GUIDE_PATH, guide_page),
                     web.post(GUIDE_PATH, guide_change),
@@ -269,11 +301,11 @@ def create_app(guide: Guide, artwork: Artwork | None, hours: float = 0) -> web.A
                     web.get('/artwork/{kind:poster|landscape}', artwork_image),
                     web.get('/artwork/still', artwork_still),
                     web.get('/artwork/details', artwork_details), web.get('/artwork/person', artwork_person)])
-    if artwork is not None:
-        app[ARTWORK] = artwork
-        app.add_routes([web.get(ARTWORK_PATH, artwork_page), web.post(ARTWORK_PATH, artwork_change),
-                        web.get(ARTWORK_PATH + '/search.json', artwork_search),
-                        web.get(ARTWORK_PATH + '/lengths.json', artwork_lengths),
-                        web.get(ARTWORK_PATH + '/artwork.js', artwork_script)])
+    app.add_routes([web.get(ARTWORK_PATH, artwork_page), web.post(ARTWORK_PATH, artwork_change),
+                    web.get(ARTWORK_PATH + '/search.json', artwork_search),
+                    web.get(ARTWORK_PATH + '/lengths.json', artwork_lengths),
+                    web.get(ARTWORK_PATH + '/artwork.js', artwork_script)])
+    if token and make_artwork:  # without a token there is nothing here to find
+        app.add_routes([web.post('/setup/tmdb.json', partial(set_key, pictures=pictures, token=token))])
     app.cleanup_ctx.append(lambda a: _running(a, hours))
     return app

@@ -14,6 +14,7 @@ from epg_art_enhancer.artwork import Artwork
 from epg_art_enhancer.cache import Retention
 from epg_art_enhancer.feeds import NameCache, is_web
 from epg_art_enhancer.guide import Guide
+from epg_art_enhancer.remote_setup import saved_key
 from epg_art_enhancer.web import RequestLog, create_app
 
 log = logging.getLogger(__name__)
@@ -54,8 +55,12 @@ def build_app(env=os.environ) -> web.Application:
         tempfile.TemporaryFile(dir=folder).close()
     except OSError as error:
         raise SystemExit(f'DATA_DIR {folder} cannot be written: {error}') from None
-    key = (env.get('TMDB_API_KEY') or '').strip()
-    artwork = Artwork(key, folder / 'artwork', retention=retention) if key else None
+    key = saved_key(folder) or (env.get('TMDB_API_KEY') or '').strip()  # one given on the Setup page goes first
+
+    def make_artwork(with_key: str) -> Artwork:
+        return Artwork(with_key, folder / 'artwork', retention=retention)
+
+    artwork = make_artwork(key) if key else None
     guide = Guide(folder, source, public, artwork, iptv=iptv)
     if guide.source and not source and not public:  # chosen on the page, before PUBLIC_URL was taken out
         log.error('The chosen guide needs PUBLIC_URL, for its picture links: serving artwork only until it is set')
@@ -67,7 +72,7 @@ def build_app(env=os.environ) -> web.Application:
         log.info('No guide chosen and no SOURCE_URL, so there is no TV guide: serving artwork only')
     if not key:
         log.warning('No TMDB_API_KEY, so there is no artwork')
-    return create_app(guide, artwork, hours)
+    return create_app(guide, artwork, hours, (env.get('SETUP_TOKEN') or '').strip(), make_artwork)
 
 
 def main() -> None:
