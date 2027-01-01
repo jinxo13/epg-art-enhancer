@@ -1,7 +1,8 @@
 # EPG-Art-Enhancer
 
 Takes an XMLTV TV guide that you choose and gives it working pictures from [TMDB](https://www.themoviedb.org/). It
-also serves artwork, ratings and cast to [FetchTVWeb](https://github.com/jinxo13/FetchTVWeb).
+also serves artwork, ratings and cast to [FetchTVWeb](https://github.com/jinxo13/FetchTVWeb), and can add your IPTV channels to
+the guide.
 
 ## Quick start
 
@@ -22,8 +23,17 @@ docker compose up -d --build
 but no guide. Pick your area in Australia, or enter the address of any other XMLTV guide. FetchTVWeb can pick it for
 you, when your box makes the area clear. The first build takes several minutes.
 
-If you have IPTV channels, for example from [Dispatcharr](https://github.com/Dispatcharr/Dispatcharr), you can add their
-guide on the same page.
+## IPTV channels
+
+To have your IPTV channels in the same guide, enter their guide's address on the `/guide` page, under **Add IPTV
+channels**. For [Dispatcharr](https://github.com/Dispatcharr/Dispatcharr), that is its EPG address, such as
+`http://<dispatcharr>:9191/output/epg`.
+
+- Each channel is numbered 1000 plus its number in that guide, and has "IPTV" after its name. Only channels whose id is
+  a number are added.
+- A channel that carries one show, and lists only episode names, is matched as that show: "Harold's Gamble" on the
+  channel "Hardcore Pawn" becomes the show "Hardcore Pawn", with that episode.
+- This adds the listings only. Add the channels themselves in your player or PVR, with the same numbers.
 
 ## Use it
 
