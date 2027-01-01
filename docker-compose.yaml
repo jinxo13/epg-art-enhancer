@@ -6,7 +6,7 @@ services:
     restart: unless-stopped
     user: "${PUID:-1000}:${PGID:-1000}"
     environment:
-      SOURCE_URL: ${SOURCE_URL:?Set SOURCE_URL in .env}
+      SOURCE_URL: ${SOURCE_URL:-}
       IPTV_URL: ${IPTV_URL:-}
       PUBLIC_URL: ${PUBLIC_URL:?Set PUBLIC_URL in .env}
       TMDB_API_KEY: ${TMDB_API_KEY:-}

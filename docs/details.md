@@ -12,12 +12,20 @@ Titles are looked up on [TMDB](https://www.themoviedb.org/) by name. The guide t
    same name that has them.
 5. A series TMDB has no picture of is looked up on [TVmaze](https://www.tvmaze.com/).
 
+The `/artwork` page lists each title with what your guide says of it: show or movie, how long it is on for, and a
+description. **Search TMDB** shows more of its listings above the results, which have their length and seasons.
+
 News, sport and shopping programmes get no artwork. Two channels showing different shows with one name each
 get their own picture.
 
-## Artwork only
+## Choosing the guide
 
-Without `SOURCE_URL` it serves artwork and details, and no guide.
+The `/guide` page offers xmltv.net's Australian guides and takes the address of any other XMLTV guide. The new guide is
+read first, and refused if it isn't one; then the guide is rebuilt, and players get the last one until that is done.
+The choice is kept in the data folder and goes before `SOURCE_URL`; the page has a button to go back to that.
+An address can hold a login, so only its server is shown.
+
+Without a choice or `SOURCE_URL` it serves artwork and details, and no guide. A guide needs `PUBLIC_URL`.
 
 ## Requests
 
@@ -29,13 +37,15 @@ Without `SOURCE_URL` it serves artwork and details, and no guide.
 | `/artwork/still?title=…&season=…&episode=…&subtitle=…&description=…` | A picture from that episode, or 404 |
 | `/artwork/details?title=…` | What TMDB says about the show or movie, as JSON |
 | `/artwork/person?id=…` | An actor's IMDb page (TMDB's if there is none), from a cast member's `id` |
+| `/guide` | Choose the guide to build on |
+| `/guide.json` | The guide in use and those offered. POST JSON to change it: `action` (`select`, `enter`, `setting`) with `guide` or `url` |
 | `/artwork` | Correct wrong matches |
 | `/details` | The last build, artwork counts and addresses (a tab beside the artwork page) |
 
 The artwork requests also take `key` (which show of that name, as in the guide's picture links), `season` and
 `episode`. Given an episode (`season`, `episode`, `subtitle`, `description`, any of them), the details have `episode_link` too
 when TMDB has it. It is found by its title, else its description (TMDB's overview or a guest star's name), else its
-numbers, as guides number some shows differently. The corrections page has no login: keep the server on a private network.
+numbers, as guides number some shows differently. The pages have no login: keep the server on a private network.
 
 ## Health
 

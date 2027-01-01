@@ -16,6 +16,8 @@ from epg_art_enhancer.matching import SHOPPING, SKIP_GENRES, Hint, clean_title, 
 EPISODES_KEPT = 4  # per channel: enough to prove a show without asking TMDB about every season
 MAX_SEASON = 1900  # feeds number some daily programmes by year
 WORDS_KEPT = 120
+LISTINGS_KEPT = 3  # per title, to show whoever picks its match
+DESCRIPTION_KEPT = 400
 # words too common to say which show a description is about
 COMMON = frozenset('''about after again all also and are around back been before being best but can come comes day
 down each episode even every family find finds first for from gets has have her here him his home how into its just
@@ -42,12 +44,25 @@ class Channel:
     words: set[str] = field(default_factory=set)  # of its programmes' descriptions
 
 
+@dataclass(frozen=True)
+class Listing:
+    """A programme as the guide lists it, for a person to read"""
+    channel: str
+    subtitle: str
+    episode: str  # 'S2 E5', or ''
+    year: str
+    description: str
+    minutes: int
+
+
 @dataclass
 class TitleClues:
     title: str
     hint: Hint
     channels: dict[str, Channel] = field(default_factory=dict)
     tmdb_ids: set[str] = field(default_factory=set)  # as the feed gives them, only if no other title has them
+    listings: list[Listing] = field(default_factory=list)  # with different descriptions; no part of the signature
+    shortest: int = 0  # minutes, of all its programmes that say; the longest is in the hint
 
     @property
     def count(self) -> int:
@@ -93,6 +108,13 @@ def _minutes(programme: ET.Element) -> int:
     return max(0, int((stop - start).total_seconds() // 60))
 
 
+def _listing(programme: ET.Element, channel: str, minutes: int) -> Listing:
+    season, number = episode_number(programme)
+    return Listing(channel, (programme.findtext('sub-title') or '').strip(),
+                   '' if season is None else f'S{season} E{number}', (programme.findtext('date') or '').strip()[:4],
+                   (programme.findtext('desc') or '').strip()[:DESCRIPTION_KEPT], minutes)
+
+
 def _hint(programme: ET.Element, title: str) -> Hint:
     genres = [(c.text or '').strip() for c in programme.findall('category')]
     genre = next((g for g in genres if g.casefold() in SKIP_GENRES), genres[0] if genres else '')
@@ -102,8 +124,8 @@ def _hint(programme: ET.Element, title: str) -> Hint:
     return Hint(genre, bool(season or number), _minutes(programme))
 
 
-def read(programmes: Iterable[ET.Element]) -> dict[str, TitleClues]:
-    """The clues of every title, by normalised title"""
+def read(programmes: Iterable[ET.Element], names: dict[str, str] | None = None) -> dict[str, TitleClues]:
+    """The clues of every title, by normalised title. names: the channels', by id"""
     found: dict[str, TitleClues] = {}
     ids: dict[str, set[str]] = {}  # reference: the titles the feed gives it to
     for programme in programmes:
@@ -117,6 +139,13 @@ def read(programmes: Iterable[ET.Element]) -> dict[str, TitleClues]:
             clues = found[key] = TitleClues(title, hint)
         else:
             clues.hint = clues.hint.merge(hint)
+        if hint.minutes:
+            clues.shortest = min(clues.shortest or hint.minutes, hint.minutes)
+        if len(clues.listings) < LISTINGS_KEPT:
+            key_id = programme.get('channel', '')
+            listing = _listing(programme, (names or {}).get(key_id, ''), hint.minutes)
+            if listing.description not in {kept.description for kept in clues.listings}:
+                clues.listings.append(listing)
         channel = clues.channels.setdefault(programme.get('channel', ''), Channel())
         channel.count += 1
         if len(channel.words) < WORDS_KEPT:

@@ -2,16 +2,18 @@
 from __future__ import annotations
 
 import asyncio
+import http.client
 import json
 import logging
 import time
 import xml.etree.ElementTree as ET
 from collections.abc import Callable
+from dataclasses import asdict
 from pathlib import Path
 from urllib.parse import urlencode
 
 from epg_art_enhancer import clues as guide_clues
-from epg_art_enhancer import feeds, pictures
+from epg_art_enhancer import feeds, pictures, sources
 from epg_art_enhancer.artwork import Artwork
 from epg_art_enhancer.matching import Hint, normalise
 
@@ -21,11 +23,20 @@ MIN_COVER_SECONDS = 3 * 3600
 MAX_GUIDE_AGE_SECONDS = 2 * feeds.DAY
 
 
+class SourceError(Exception):
+    """Why a guide can't be used, in words for the page"""
+
+
 class Guide:
     def __init__(self, folder: Path, source: str, public_url: str, artwork: Artwork | None,
                  iptv: str = '', retrieve: Callable = feeds.fetch, check: Callable = pictures.picture_works):
         self.path = folder / 'guide.xml'
-        self.folder, self.source, self.iptv = folder, source, iptv
+        self.folder, self.iptv = folder, iptv
+        self.setting, self.choice = source, sources.Choice(folder)  # what the settings say, and the page
+        self.source = self.choice.read() or source
+        self.changing = False  # another guide was chosen and is not built yet
+        self._reading = asyncio.Lock()  # held while the feeds and their copies are read or replaced
+        self._wake = asyncio.Event()  # rebuild now
         self.public_url, self.artwork, self.retrieve = public_url.rstrip('/'), artwork, retrieve
         self.checker = pictures.Checker(folder / 'pictures.json', check)
         self.clues: dict[str, guide_clues.TitleClues] = {}
@@ -37,6 +48,16 @@ class Guide:
     def hint(self, title: str) -> Hint | None:
         found = self.clues.get(normalise(title))
         return found.hint if found else None
+
+    def about(self, title: str) -> dict | None:
+        """What the guide says of a title, for a person to pick its match by: show or movie if that is clear, how many
+        minutes its programmes last (with any advertisements), and some of them"""
+        found = self.clues.get(normalise(title))
+        if found is None:
+            return None
+        return {'media': found.hint.media, 'genre': found.hint.genre, 'shortest': found.shortest,
+                'longest': found.hint.minutes, 'times': found.count,
+                'listings': [asdict(listing) for listing in found.listings]}
 
     def age(self) -> float | None:
         try:
@@ -68,6 +89,30 @@ class Guide:
         return dict(self.status, healthy=healthy, degraded=degraded, age_seconds=None if age is None else int(age),
                     source_age_seconds=source_age,
                     future_coverage_hours=None if covered is None else max(0, int((covered - now) // 3600)))
+
+    async def change_source(self, address: str) -> None:
+        """Build on the guide at this address from now on ('' for the one in the settings), once it has been read"""
+        wanted = address or self.setting
+        if not sources.valid(wanted):
+            raise SourceError('Enter the full http or https address of a guide')
+        if not self.public_url:
+            raise SourceError('Set PUBLIC_URL first: the guide needs it for its picture links')
+        try:
+            data = await asyncio.to_thread(self.retrieve, wanted)
+            await asyncio.to_thread(feeds.parse, data)
+        except ET.ParseError:
+            raise SourceError(f'{sources.name(wanted)} did not send an XMLTV guide') from None
+        except (OSError, ValueError, http.client.HTTPException) as error:
+            # not the error's own words for a bad address: they can repeat a login in it
+            reason = 'the address is not valid' if isinstance(error, http.client.InvalidURL) else str(error)
+            raise SourceError(f'{sources.name(wanted)} could not be used: {reason}') from None
+        async with self._reading:
+            # the old guide's copy must not stand in for this one, or be compared with it
+            await asyncio.to_thread(feeds.write, self.folder / 'source.xml', data)
+            self.choice.save(address)
+            self.source, self.changing = wanted, True
+        log.info('The guide now comes from %s', sources.name(wanted))
+        self._wake.set()
 
     def _merge(self) -> tuple[ET.Element, int]:
         cached = self._cached = {'using_cached_source': False, 'iptv_problem': False}
@@ -119,8 +164,12 @@ class Guide:
                 await self.artwork.prepare({})  # still clears out matches and pictures long unused
             return
         started = time.monotonic()
-        tree, numbered = await asyncio.to_thread(self._merge)
-        self.clues = guide_clues.read(tree.findall('programme'))
+        async with self._reading:
+            source = self.source
+            tree, numbered = await asyncio.to_thread(self._merge)
+        self.clues = guide_clues.read(
+            tree.findall('programme'),
+            {c.get('id', ''): (c.findtext('display-name') or '').strip() for c in tree.findall('channel')})
         extra: dict = {'artwork_problem': False}
         if self.artwork:
             try:
@@ -131,10 +180,13 @@ class Guide:
             extra.update(self.artwork.counts())
         extra['build_seconds'] = round(time.monotonic() - started)
         await asyncio.to_thread(self._finish, tree, numbered, extra)
+        if source == self.source:
+            self.changing = False
 
     async def loop(self, hours: float, retry_seconds: float = 600) -> None:
         self.hours = hours
         while True:
+            self._wake.clear()
             try:
                 await self.build()
                 # try again soon if many pictures could not be checked, for example while a site is down
@@ -142,4 +194,7 @@ class Guide:
             except Exception:  # keep serving the last good guide
                 log.warning('Guide not rebuilt, trying again in %d seconds', retry_seconds, exc_info=True)
                 wait = retry_seconds
-            await asyncio.sleep(wait)
+            try:
+                await asyncio.wait_for(self._wake.wait(), wait)
+            except TimeoutError:
+                pass

@@ -1,4 +1,5 @@
 import asyncio
+import http.client
 import json
 import logging
 import tempfile
@@ -15,6 +16,7 @@ from aiohttp.test_utils import TestClient, TestServer, make_mocked_request
 from epg_art_enhancer import feeds, pictures
 from epg_art_enhancer.__main__ import build_app
 from epg_art_enhancer.guide import Guide
+from epg_art_enhancer.sources import GUIDES, Choice
 from epg_art_enhancer.web import RequestLog, create_app
 from tests.fakes import FakeTmdb, result
 
@@ -229,6 +231,41 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
                      {'title': 'Gone', 'action': 'what'}):
             self.assertEqual((await self.client.post('/artwork', data=data)).status, 400)
 
+    async def test_what_helps_to_pick_a_match(self):
+        self.guide.retrieve = {'main': b'''<tv><channel id="a"><display-name>A One</display-name></channel>
+<programme channel="a" start="20300101200000 +0000" stop="20300101203000 +0000"><title>Gone</title>
+<sub-title>Lost</sub-title><desc>They look.</desc><episode-num system="xmltv_ns">1.4.</episode-num></programme>
+<programme channel="a" start="20300102200000 +0000" stop="20300102210000 +0000"><title>Gone</title>
+<desc>They look.</desc></programme>
+<programme channel="a" start="x" stop="y"><title>Gone</title><date>1999</date></programme></tv>''',
+                               'iptv': IPTV}.__getitem__
+        self.artwork.set_none('Waiting')
+        self.assertNotIn('Not in the guide', await (await self.client.get('/artwork')).text())
+        await self.guide.build()
+        found = await (await self.client.get('/artwork/search.json?q=Gone&title=Gone')).json()
+        said = found['guide']
+        self.assertEqual((said['media'], said['shortest'], said['longest'], said['times']), ('tv', 30, 60, 3))
+        self.assertEqual(said['listings'], [
+            {'channel': 'A One', 'subtitle': 'Lost', 'episode': 'S2 E5', 'year': '', 'description': 'They look.',
+             'minutes': 30},
+            {'channel': 'A One', 'subtitle': '', 'episode': '', 'year': '1999', 'description': '', 'minutes': 0}])
+        self.artwork.set_none('Old <Title>')
+        page = await (await self.client.get('/artwork')).text()
+        self.assertIn('Gone<small class="says">Show · 30–60 min · A One · S2 E5 · Lost</small><p class="says">They look.', page)
+        self.assertIn('Old &lt;Title&gt;<small class="says">Not in the guide now', page)
+        self.assertIsNone((await (await self.client.get('/artwork/search.json?q=x&title=x')).json())['guide'])
+
+        self.tmdb.details.update({
+            'tv/4': {'number_of_seasons': 2, 'episode_run_time': [], 'last_episode_to_air': {'runtime': 44}},
+            'tv/5': {'episode_run_time': [25]}, 'movie/6': {'runtime': 101}, 'movie/7': {'runtime': 0}})
+        for _ in range(2):  # the second time from memory
+            lengths = await (await self.client.get(
+                '/artwork/lengths.json?tmdb=tv/4,tv/5,movie/6,movie/7,movie/8,../x')).json()
+            self.assertEqual(lengths, {
+                'tv/4': {'minutes': 44, 'seasons': 2}, 'tv/5': {'minutes': 25, 'seasons': None},
+                'movie/6': {'minutes': 101, 'seasons': None}, 'movie/7': {'minutes': None, 'seasons': None}})
+            self.tmdb.details.clear()
+
     async def test_letters_and_pages(self):
         for number in range(105):
             self.artwork.set_none(f'Apple {number:03}')
@@ -267,6 +304,98 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn('secret', page)
         self.assertNotIn('token', page)
         self.assertIn('href="/details"', await (await self.client.get('/artwork')).text())
+
+    async def choose(self, **data):
+        return await self.client.post('/guide', data=data, allow_redirects=False)
+
+    async def test_choosing_a_guide(self):
+        other = 'http://user:secret@other.example.lan/x?token=abc'
+        small = FEED.replace(b'Bare', b'Other')[:FEED.index(b'<programme')] + (
+            b'<programme channel="a" start="1" stop="2"><title>Other</title></programme></tv>')
+        hobart = GUIDES['Australia: Hobart']
+        self.guide.retrieve = {'main': FEED, 'http://main.example.lan': FEED, 'iptv': IPTV, other: small,
+                               hobart: FEED, 'http://page.example.lan': b'<html/>',
+                               'http://text.example.lan': b'text'}.__getitem__
+        self.guide.setting = self.guide.source = 'http://main.example.lan'
+        await self.guide.build()
+        self.assertEqual((await self.choose(action='enter', url=other)).status, 303)
+        self.assertTrue(self.guide.changing)
+        page = await (await self.client.get('/guide')).text()
+        for text in ('other.example.lan', 'Being rebuilt', 'Use the settings'):
+            self.assertIn(text, page)
+        self.assertNotIn('secret', page)
+        self.assertNotIn('token', page)
+        await self.guide.build()  # far smaller than the last guide, but not a fragment of it
+        self.assertFalse(self.guide.changing or self.guide.status['using_cached_source'])
+        self.assertIn(b'Other', self.guide.path.read_bytes())
+        self.assertNotIn(b'Gone', self.guide.path.read_bytes())
+        # kept over a restart, before the settings
+        self.assertEqual(Guide(self.guide.folder, 'http://main.example.lan', PUBLIC, None).source, other)
+
+        for data in ({'url': 'http://page.example.lan'}, {'url': 'http://text.example.lan'}, {'url': 'ftp://x'},
+                     {'url': 'http://[x'}, {'url': ''}):
+            self.assertEqual((await self.choose(action='enter', **data)).status, 400, data)
+        for data in ({'action': 'select', 'guide': 'Nowhere'}, {'action': 'what'}):
+            self.assertEqual((await self.choose(**data)).status, 400, data)
+        self.assertEqual(self.guide.source, other)
+        foreign = await self.client.post('/guide', data={'action': 'setting'}, headers={'Origin': 'http://evil.example'})
+        self.assertEqual(foreign.status, 403)
+
+        self.assertEqual((await self.choose(action='select', guide='Australia: Hobart')).status, 303)
+        self.assertEqual(self.guide.source, hobart)
+        self.assertIn('<option selected>Australia: Hobart', await (await self.client.get('/guide')).text())
+        self.assertEqual((await self.choose(action='setting')).status, 303)
+        self.assertEqual(self.guide.source, self.guide.setting)
+        self.assertFalse(self.guide.choice.path.exists())
+
+    async def test_choosing_a_guide_as_json(self):
+        other = 'http://user:secret@other.example.lan/x'
+        self.guide.retrieve, self.guide.source = {other: FEED}.__getitem__, ''
+        before = await (await self.client.get('/guide.json')).json()
+        self.assertEqual((before['guide'], before['can_change'], before['guides']), ('', True, list(GUIDES)))
+        answer = await self.client.post('/guide.json', json={'action': 'enter', 'url': other})
+        self.assertEqual(answer.status, 200)
+        after = await answer.json()
+        self.assertEqual((after['guide'], after['chosen'], after['changing']), ('other.example.lan', True, True))
+        for body in ({'action': 'select', 'guide': []}, {'action': 'enter'}, [], {'action': 'enter', 'url': 'x'}):
+            answer = await self.client.post('/guide.json', json=body)
+            self.assertEqual((answer.status, list(await answer.json())), (400, ['error']), body)
+        for kind in ('text/plain', 'application/json'):
+            answer = await self.client.post('/guide.json', data='{', headers={'Content-Type': kind})
+            self.assertEqual(answer.status, 400)
+
+    async def test_a_guide_that_cannot_be_reached_changes_nothing(self):
+        def refuse(url):
+            raise error
+
+        self.guide.retrieve = refuse
+        for error, said in ((OSError('refused'), 'refused'), (http.client.InvalidURL('user:secret'), 'not valid')):
+            answer = await self.choose(action='enter', url='http://down.example.lan')
+            page = await answer.text()
+            self.assertEqual(answer.status, 400)
+            self.assertIn(said, page)
+            self.assertNotIn('secret', page)
+        self.assertEqual(self.guide.source, 'main')
+        self.guide.public_url = ''
+        self.assertIn('PUBLIC_URL', await (await self.choose(action='enter', url='http://x.example.lan')).text())
+
+    async def test_a_new_choice_is_built_at_once(self):
+        self.guide.retrieve = {'main': FEED, 'iptv': IPTV, 'http://new.example.lan': FEED}.__getitem__
+        task = asyncio.create_task(self.guide.loop(1))
+        for wanted in (lambda: self.guide.path.exists() and self.guide.status, lambda: not self.guide.changing):
+            for _ in range(300):
+                if wanted():
+                    break
+                await asyncio.sleep(0.01)
+            self.assertTrue(wanted())
+            if self.guide.source == 'main':
+                await self.guide.change_source('http://new.example.lan')
+        task.cancel()
+
+    def test_a_damaged_choice_is_ignored(self):
+        self.guide.choice.path.write_text('[]')
+        with self.assertLogs('epg_art_enhancer.sources', 'WARNING'):
+            self.assertEqual(self.guide.choice.read(), '')
 
     async def test_the_loop_keeps_going_after_an_error(self):
         self.guide.source = 'missing'
@@ -311,6 +440,9 @@ class SettingsTests(unittest.IsolatedAsyncioTestCase):
     def test_a_guide_needs_a_public_address(self):
         with self.assertRaisesRegex(SystemExit, 'PUBLIC_URL'):
             build_app({**self.settings, 'PUBLIC_URL': ''})
+        Choice(Path(self.settings['DATA_DIR'])).save('http://chosen.example.lan')
+        with self.assertRaisesRegex(SystemExit, 'PUBLIC_URL'):
+            build_app({'DATA_DIR': self.settings['DATA_DIR']})
 
     async def test_without_a_source_only_artwork_is_served(self):
         app = build_app({'DATA_DIR': self.settings['DATA_DIR']})

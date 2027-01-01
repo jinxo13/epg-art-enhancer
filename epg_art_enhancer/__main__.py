@@ -9,7 +9,7 @@ from pathlib import Path
 
 from aiohttp import web
 
-from epg_art_enhancer import __version__
+from epg_art_enhancer import __version__, sources
 from epg_art_enhancer.artwork import Artwork
 from epg_art_enhancer.cache import Retention
 from epg_art_enhancer.feeds import NameCache
@@ -42,7 +42,7 @@ def _address(env, name: str, required: bool = True) -> str:
 def build_app(env=os.environ) -> web.Application:
     """The application the settings describe; SystemExit says which setting is wrong"""
     source = _address(env, 'SOURCE_URL', required=False)  # without a guide, only artwork is served
-    public = _address(env, 'PUBLIC_URL', required=bool(source))
+    public = _address(env, 'PUBLIC_URL', required=False)
     iptv = _address(env, 'IPTV_URL', required=False)
     hours = _number(env, 'HOURS', 6, 0.1, 168)
     retention = Retention(matches=int(_number(env, 'KEEP_MATCH_DAYS', 180, 1, 3650)),
@@ -57,11 +57,15 @@ def build_app(env=os.environ) -> web.Application:
         raise SystemExit(f'DATA_DIR {folder} cannot be written: {error}') from None
     key = (env.get('TMDB_API_KEY') or '').strip()
     artwork = Artwork(key, folder / 'artwork', retention=retention) if key else None
-    if not source:
-        log.info('No SOURCE_URL, so there is no TV guide: serving artwork only')
+    guide = Guide(folder, source, public, artwork, iptv=iptv)
+    if guide.source:
+        _address(env, 'PUBLIC_URL')  # picture links in the guide start with it
+        log.info('The guide comes from %s', sources.name(guide.source))
+    else:
+        log.info('No guide chosen and no SOURCE_URL, so there is no TV guide: serving artwork only')
     if not key:
         log.warning('No TMDB_API_KEY, so there is no artwork')
-    return create_app(Guide(folder, source, public, artwork, iptv=iptv), artwork, hours)
+    return create_app(guide, artwork, hours)
 
 
 def main() -> None:

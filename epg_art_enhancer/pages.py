@@ -1,13 +1,14 @@
-"""The HTML of the two tabs: Details and Artwork"""
+"""The HTML of the tabs: Details, Guide and Artwork"""
 from __future__ import annotations
 
 import html
 import time
-from urllib.parse import urlencode, urlsplit
+from textwrap import shorten
+from urllib.parse import urlencode
 
 from aiohttp import web
 
-from epg_art_enhancer import __version__
+from epg_art_enhancer import __version__, sources
 from epg_art_enhancer.artwork import Artwork
 from epg_art_enhancer.guide import Guide
 from epg_art_enhancer.matching import normalise
@@ -17,9 +18,11 @@ from epg_art_enhancer.tvmaze import PICTURES as TVMAZE_PICTURES
 GUIDE = web.AppKey('guide', Guide)
 ARTWORK = web.AppKey('artwork', Artwork)
 ARTWORK_PAGE_ROWS = 100
+DESCRIPTION_SHOWN = 200  # characters, in the list of titles
 ARTWORK_LETTERS = ('#', *'ABCDEFGHIJKLMNOPQRSTUVWXYZ')  # '#': titles that start with a digit
 ARTWORK_PATH = '/artwork'
 DETAILS_PATH = '/details'
+GUIDE_PATH = '/guide'
 TMDB_NOTICE = ('This product uses the TMDB API but is not endorsed or certified by TMDB. '
                'Some pictures come from TVmaze (tvmaze.com).')
 
@@ -40,10 +43,11 @@ header strong{font-size:1.15rem;padding:.9rem 0}
 main{padding-top:1.5rem;padding-bottom:2rem}
 h1{font-size:1.6rem;margin:0 0 .5rem}h2{font-size:.95rem;margin:0;padding:.8rem 1rem;border-bottom:1px solid var(--line)}
 .muted,small{color:var(--muted)}.error{color:#c62828}
-input[type=text]{width:18rem;max-width:100%;font:inherit;padding:.4rem .7rem;border:1px solid var(--line);
+input[type=text],input[type=url],select{width:18rem;max-width:100%;font:inherit;padding:.4rem .7rem;border:1px solid var(--line);
 border-radius:.5rem;background:var(--card);color:var(--text)}
 button{font:inherit;padding:.4rem .9rem;border:1px solid var(--line);border-radius:.5rem;background:var(--card);
 color:var(--text);cursor:pointer}button:hover{border-color:var(--accent);color:var(--accent)}
+.choose{padding:.9rem 1rem}.choose p{margin:0 0 .7rem}.choose form{display:flex;flex-wrap:wrap;gap:.5rem}
 .card{background:var(--card);border:1px solid var(--line);border-radius:.75rem;overflow:hidden;
 box-shadow:0 1px 3px rgb(0 0 0/.06)}
 .grid{display:grid;gap:1rem;grid-template-columns:repeat(auto-fit,minmax(min(24rem,100%),1fr));align-items:start}
@@ -53,6 +57,7 @@ tr:last-child td,tr:last-child th{border-bottom:0}
 .facts th{font-weight:400;color:var(--muted)}.facts td{font-weight:600;text-align:right;overflow-wrap:anywhere}
 .titles th{font-size:.8rem;text-transform:uppercase;letter-spacing:.04em;color:var(--muted)}
 .titles tr:hover td{background:var(--soft)}.titles td:first-child{width:5rem}.titles td:last-child{text-align:right}
+.says{display:block;margin:.2rem 0 0;max-width:36rem;font-size:.85rem}p.says{color:var(--muted)}
 .titles button{white-space:nowrap}
 .titles img,.blank{display:block;width:52px;border-radius:.35rem}
 .blank{height:78px;background:var(--line)}
@@ -77,21 +82,18 @@ line-height:1;padding:.2rem .5rem}
 #results li{display:flex;gap:1rem;align-items:flex-start;padding:.7rem .4rem;border-bottom:1px solid var(--line)}
 #results li img{width:70px;flex:none;border-radius:.35rem}#results li div{flex:1}
 #results p{margin:.2rem 0;color:var(--muted)}
+#guide-says{flex:none;max-height:35%;overflow:auto;margin-bottom:.8rem;padding:.6rem .8rem;background:var(--bg);
+border-radius:.5rem}#guide-says p{margin:.3rem 0}#guide-says[hidden]{display:none}
 #status:empty{display:none}.chosen{background:var(--soft)}
 .footer{display:flex;flex-wrap:wrap;gap:.5rem;justify-content:flex-end;padding-top:.5rem}
 </style>"""
 
 
 def _tabs(current: str, artwork: bool) -> str:
-    pages = [(DETAILS_PATH, 'Details'), *([(ARTWORK_PATH, 'Artwork')] if artwork else [])]
+    pages = [(DETAILS_PATH, 'Details'), (GUIDE_PATH, 'Guide'), *([(ARTWORK_PATH, 'Artwork')] if artwork else [])]
     return '<header><div><strong>EPG-Art-Enhancer</strong><nav class="tabs">' + ''.join(
         f'<a href="{path}"{" aria-current=" + chr(34) + "page" + chr(34) if path == current else ""}>{name}</a>'
         for path, name in pages) + '</nav></div></header>'
-
-
-def _host(address: str) -> str:
-    """A feed's server only: its path or query can hold a login"""
-    return urlsplit(address).hostname or 'not set'
 
 
 def _rows(rows: list[tuple[str, str]]) -> str:
@@ -144,7 +146,8 @@ def artwork_html(request: web.Request, view: dict[str, str], error: str = '', st
     page_number = _page_number(view.get('page', '1'), pages)
     start = (page_number - 1) * ARTWORK_PAGE_ROWS
     shown = found[start:start + ARTWORK_PAGE_ROWS]
-    rows = ''.join(_artwork_row(e) for e in shown) or '<tr><td colspan="4">Nothing found</td></tr>'
+    guide = request.app[GUIDE]
+    rows = ''.join(_artwork_row(e, guide.about(e.get('title', '')), bool(guide.clues)) for e in shown) or '<tr><td colspan="4">Nothing found</td></tr>'
     kept = {**({'q': query} if query else {}), **({'letter': letter} if letter else {})}
     here = html.escape(urlencode({**kept, **({'page': str(page_number)} if page_number > 1 else {})}))
     letters = _letter_bar(letter, {_letter(e) for e in entries})
@@ -173,6 +176,7 @@ copies of pictures, so a change can take a while to show.</p>
 <dialog id="pick" aria-labelledby="pick-heading">
 <button type="button" id="close" aria-label="Close" title="Close">&times;</button>
 <h2 id="pick-heading">Search TMDB</h2>
+<section id="guide-says" hidden></section>
 <form id="search"><input type="text" name="q" aria-label="Search TMDB"> <button>Search</button></form>
 <p id="status" role="status"></p>
 <ul id="results"></ul>
@@ -191,7 +195,22 @@ copies of pictures, so a change can take a while to show.</p>
     return response
 
 
-def _artwork_row(entry: dict) -> str:
+def _guide_says(about: dict | None, built: bool) -> str:
+    """What the guide says of a title, under it: show or movie, how long, where and when, and a description"""
+    if not about:  # nothing is said while the first guide is being built
+        return '' if not built else '<small class="says">Not in the guide now</small>'
+    listing = next((item for item in about['listings'] if item['description']), None) or about['listings'][0]
+    kind = {'tv': 'Show', 'movie': 'Probably a movie'}.get(about['media'], '')
+    shortest, longest = about['shortest'], about['longest']
+    length = f'{shortest}–{longest} min' if shortest != longest else f'{longest} min' if longest else ''
+    facts = [kind, about['genre'], length, listing['channel'], listing['year'], listing['episode'], listing['subtitle']]
+    said = f'<small class="says">{html.escape(" · ".join(fact for fact in facts if fact))}</small>'
+    if listing['description']:
+        said += f'<p class="says">{html.escape(shorten(listing["description"], DESCRIPTION_SHOWN, placeholder="…"))}</p>'
+    return said
+
+
+def _artwork_row(entry: dict, about: dict | None, built: bool) -> str:
     title = entry.get('title', '')
     link = tmdb_link(entry)
     if link:
@@ -207,7 +226,52 @@ def _artwork_row(entry: dict) -> str:
     button = (f'<button type="button" class="pick" data-title="{html.escape(title)}" '
               f'data-tmdb="{html.escape(entry.get("tmdb") or "")}" data-chosen="{"yes" if chosen else ""}">'
               'Search TMDB</button>')
-    return f'<tr><td>{picture}</td><td>{html.escape(title)}</td><td>{match}</td><td>{button}</td></tr>'
+    return f'<tr><td>{picture}</td><td>{html.escape(title)}{_guide_says(about, built)}</td><td>{match}</td><td>{button}</td></tr>'
+
+
+def guide_html(request: web.Request, error: str = '', status: int = 200) -> web.Response:
+    """Which guide is used, and the ways to choose another. An entered address is not shown again: it can hold a login"""
+    guide = request.app[GUIDE]
+    now = html.escape(sources.name(guide.source)) if guide.source else 'None: only artwork is served'
+    rows = [('In use', now)]
+    if guide.source:
+        rows.append(('Chosen', 'In the settings (SOURCE_URL)' if guide.source == guide.setting else 'On this page'))
+    if guide.changing:
+        rows.append(('State', 'Being rebuilt: players get the last guide until it is done'))
+    options = ''.join(f'<option{" selected" if url == guide.source else ""}>{html.escape(name)}</option>'
+                      for name, url in sources.GUIDES.items())
+    back = f"""<section class="card"><h2>Go back to the settings</h2><div class="choose">
+<p class="muted">Use SOURCE_URL again: {html.escape(sources.name(guide.setting))}</p>
+<form method="post" action="{GUIDE_PATH}"><button name="action" value="setting">Use the settings</button></form>
+</div></section>""" if guide.setting and guide.source != guide.setting else ''
+    message = f'<p class="error" role="alert">{html.escape(error)}</p>' if error else ''
+    page = f"""<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Guide</title>
+{PAGE_STYLE}
+</head><body>
+{_tabs(GUIDE_PATH, ARTWORK in request.app)}
+<main>
+<h1>Guide</h1>
+<p>The XMLTV guide that pictures are added to. A new one is read before it is used, which can take a minute.</p>
+{message}
+<div class="grid">
+<section class="card"><h2>Now</h2>{_rows(rows)}</section>
+<section class="card"><h2>Select a guide</h2><div class="choose">
+<p class="muted">Free guides from xmltv.net</p>
+<form method="post" action="{GUIDE_PATH}"><select name="guide" aria-label="Guide">{options}</select>
+<button name="action" value="select">Use this guide</button></form></div></section>
+<section class="card"><h2>Enter an address</h2><div class="choose">
+<p class="muted">Any other XMLTV guide</p>
+<form method="post" action="{GUIDE_PATH}"><input type="url" name="url" required aria-label="Guide address"
+ placeholder="http://guide.example.lan/guide.xml"> <button name="action" value="enter">Use this address</button></form>
+</div></section>
+{back}
+</div>
+</main>
+</body></html>"""
+    return web.Response(text=page, content_type='text/html', status=status, headers={
+        'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'"})
 
 
 async def details_page(request: web.Request) -> web.Response:
@@ -215,7 +279,8 @@ async def details_page(request: web.Request) -> web.Response:
     age, status = guide.age() if guide.source else None, guide.status if guide.source else {}
     built = 'Not built yet' if age is None else time.strftime('%d %b %Y, %H:%M', time.localtime(time.time() - age))
     health = guide.health()
-    state = ('Still being built' if age is None else 'Out of date' if not health['healthy']
+    state = ('Being rebuilt from another guide' if guide.changing and age is not None
+             else 'Still being built' if age is None else 'Out of date' if not health['healthy']
              else 'Degraded' if health['degraded'] else 'Up to date')
     badge = f'<span class="badge{" good" if state == "Up to date" else ""}">{state}</span>'
     guide_rows = [('State', badge), ('Last built', built)]
@@ -236,7 +301,8 @@ async def details_page(request: web.Request) -> web.Response:
               ('filled', 'Given TMDB artwork instead'), ('numbered', 'Episode numbers moved out of titles'),
               ('unclear', 'Pictures that could not be checked')]
     guide_rows += [(label, f'{status[name]:,}') for name, label in counts if name in status]
-    sections = [('Guide', guide_rows if guide.source else [('State', 'No guide: set SOURCE_URL to have one')])]
+    sections = [('Guide', guide_rows if guide.source else [
+        ('State', f'No guide: <a href="{GUIDE_PATH}">choose one</a>')])]
     if artwork is not None:
         entries = [e for e in artwork.entries() if '|' not in e['key']]
         sections.append(('Artwork', [
@@ -246,9 +312,9 @@ async def details_page(request: web.Request) -> web.Response:
     links = ['/guide.xml', '/health'] if guide.source else ['/health']
     sections.append(('Addresses', [(path, f'<a href="{path}">{html.escape(guide.public_url + path)}</a>')
                                    for path in links]))
-    feeds_read = [('Main guide', html.escape(_host(guide.source)) if guide.source else 'None')]
+    feeds_read = [('Main guide', html.escape(sources.name(guide.source)) if guide.source else 'None')]
     if guide.iptv:
-        feeds_read.append(('IPTV guide', html.escape(_host(guide.iptv))))
+        feeds_read.append(('IPTV guide', html.escape(sources.host(guide.iptv))))
     sections.append(('Feeds', feeds_read))
     body = ''.join(f'<section class="card"><h2>{name}</h2>{_rows(rows)}</section>' for name, rows in sections)
     page = f"""<!DOCTYPE html>

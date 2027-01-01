@@ -44,6 +44,7 @@ from epg_art_enhancer.tmdb import (
     TMDB_IMAGES,
     TMDB_RETRY_SECONDS,
     ArtworkError,
+    length,
     parse_reference,
     summarise,
 )
@@ -51,6 +52,7 @@ from epg_art_enhancer.tvmaze import TvMaze, TvMazeError
 
 logger = logging.getLogger(__name__)
 
+LENGTHS_KEPT = 2000
 KINDS = {'poster': ('poster_path', 'w500'), 'landscape': ('backdrop_path', 'w780')}
 STILL_SIZE = 'w780'
 THUMBNAIL_SIZE = 'w154'  # posters shown on the artwork page's search results
@@ -117,6 +119,7 @@ class Artwork(Proof):
         self._failed: dict[str, float] = {}  # title key: when TMDB last failed to answer about it
         self._locks: dict[str, asyncio.Lock] = {}
         self._calls = asyncio.Semaphore(LOOKUPS_AT_ONCE)
+        self._lengths: dict[str, dict] = {}  # by reference, for the artwork page
         self._details: dict[str, dict | None] = {}  # reference: the details kept on disk, as last read or written
         self._tvmaze = tvmaze or TvMaze()
         self._retry = retry
@@ -550,6 +553,20 @@ class Artwork(Proof):
         for item in ranked:
             del item['_exact'], item['_popularity']
         return ranked
+
+    async def lengths(self, references: list[str]) -> dict[str, dict]:
+        """How long each of these shows and movies is (see length), leaving out any TMDB does not answer for"""
+        async def look_up(reference: str) -> None:
+            if reference not in self._lengths:
+                try:
+                    self._lengths[reference] = length(await self._get(f'/{reference}', {}))
+                except ArtworkError as error:
+                    logger.info('Could not fetch the length of %s: %s', reference, error)
+
+        if len(self._lengths) > LENGTHS_KEPT:
+            self._lengths.clear()
+        await asyncio.gather(*(look_up(reference) for reference in set(references)))
+        return {reference: self._lengths[reference] for reference in references if reference in self._lengths}
 
     def _add_results(self, found: dict[str, dict], query: str, results: list[dict]) -> None:
         for item in results:

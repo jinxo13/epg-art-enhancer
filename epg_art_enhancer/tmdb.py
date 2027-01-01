@@ -75,6 +75,13 @@ def summarise(reference: str, item: dict) -> dict:
     }
 
 
+def length(item: dict) -> dict:
+    """How long a show's episodes or a movie last, in minutes, and a show's seasons; None where TMDB does not say"""
+    minutes = item.get('runtime') or next(iter(item.get('episode_run_time') or []), None) or (
+        item.get('last_episode_to_air') or {}).get('runtime')
+    return {'minutes': minutes or None, 'seasons': item.get('number_of_seasons')}
+
+
 def tmdb_link(entry: dict) -> str | None:
     """The page of an entry's show or movie on TMDB, or on TVmaze"""
     reference = entry.get('tmdb')

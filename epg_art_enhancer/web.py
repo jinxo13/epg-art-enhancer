@@ -11,9 +11,20 @@ from aiohttp import web
 from aiohttp.abc import AbstractAccessLogger
 
 from epg_art_enhancer.artwork import Artwork
-from epg_art_enhancer.guide import Guide
+from epg_art_enhancer.guide import Guide, SourceError
 from epg_art_enhancer.matching import Hint, normalise
-from epg_art_enhancer.pages import ARTWORK, ARTWORK_PATH, DETAILS_PATH, GUIDE, address, artwork_html, details_page
+from epg_art_enhancer.pages import (
+    ARTWORK,
+    ARTWORK_PATH,
+    DETAILS_PATH,
+    GUIDE,
+    GUIDE_PATH,
+    address,
+    artwork_html,
+    details_page,
+    guide_html,
+)
+from epg_art_enhancer.sources import GUIDES, name
 from epg_art_enhancer.tmdb import ArtworkError
 
 log = logging.getLogger(__name__)
@@ -38,10 +49,61 @@ class RequestLog(AbstractAccessLogger):
 async def guide_xml(request: web.Request) -> web.StreamResponse:
     guide = request.app[GUIDE]
     if not guide.source:
-        return web.Response(status=404, text='There is no guide: set SOURCE_URL\n')
+        return web.Response(status=404, text=f'There is no guide: choose one at {GUIDE_PATH}\n')
     if not guide.path.exists():
         return web.Response(status=503, text='The guide is still being built\n')
     return web.FileResponse(guide.path, headers={'Content-Type': 'application/xml'})
+
+
+async def guide_page(request: web.Request) -> web.Response:
+    return guide_html(request)
+
+
+async def guide_json(request: web.Request) -> web.Response:
+    """The guide in use and those offered, for FetchTVWeb's settings; its address is never given: it can hold a login"""
+    guide = request.app[GUIDE]
+    return web.json_response({
+        'guide': name(guide.source) if guide.source else '', 'chosen': bool(guide.source) and guide.source != guide.setting,
+        'setting': name(guide.setting) if guide.setting else '', 'changing': guide.changing,
+        'can_change': bool(guide.public_url), 'guides': list(GUIDES)}, headers={'Cache-Control': 'no-store'})
+
+
+async def guide_json_change(request: web.Request) -> web.Response:
+    """As the page's forms, from JSON: action, with guide or url"""
+    try:
+        form = await request.json() if request.content_type == 'application/json' else None
+    except ValueError:
+        form = None
+    try:
+        await request.app[GUIDE].change_source(_wanted(request.app[GUIDE], form if isinstance(form, dict) else {}))
+    except SourceError as error:
+        return web.json_response({'error': str(error)}, status=400)
+    return await guide_json(request)
+
+
+def _wanted(guide: Guide, form) -> str:
+    """The address asked for; '' for the guide in the settings"""
+    action, offered = form.get('action'), form.get('guide')
+    if action == 'select' and isinstance(offered, str) and offered in GUIDES:
+        return GUIDES[offered]
+    if action == 'enter':
+        address = str(form.get('url', '')).strip()
+        if not address:
+            raise SourceError('Enter the address of a guide')
+        return address
+    if action == 'setting' and guide.setting:
+        return ''
+    raise SourceError('Unknown guide')
+
+
+async def guide_change(request: web.Request) -> web.StreamResponse:
+    """The guide to build on: one of those offered, one entered by address, or the one in the settings"""
+    guide, form = request.app[GUIDE], await request.post()
+    try:
+        await guide.change_source(_wanted(guide, form))
+    except SourceError as error:
+        return guide_html(request, str(error), status=400)
+    raise web.HTTPSeeOther(GUIDE_PATH)
 
 
 async def health(request: web.Request) -> web.Response:
@@ -164,7 +226,14 @@ async def artwork_search(request: web.Request) -> web.Response:
         results = await request.app[ARTWORK].search(request.query.get('q', ''), hint)
     except ArtworkError as error:
         return web.json_response({'error': str(error)}, status=502)
-    return web.json_response({'results': results[:ARTWORK_SEARCH_ROWS]})
+    return web.json_response({'results': results[:ARTWORK_SEARCH_ROWS],
+                              'guide': request.app[GUIDE].about(request.query.get('title', ''))})
+
+
+async def artwork_lengths(request: web.Request) -> web.Response:
+    """How long the shows and movies found are, asked for once they are shown: each takes a request to TMDB"""
+    references = [r for r in request.query.get('tmdb', '').split(',') if re.fullmatch(r'(tv|movie)/[0-9]{1,10}', r)]
+    return web.json_response(await request.app[ARTWORK].lengths(references[:ARTWORK_SEARCH_ROWS]))
 
 
 async def _running(app: web.Application, hours: float):
@@ -185,7 +254,9 @@ def create_app(guide: Guide, artwork: Artwork | None, hours: float = 0) -> web.A
     app = web.Application(middlewares=[same_site])
     app[GUIDE] = guide
     app.add_routes([web.get('/guide.xml', guide_xml), web.get('/health', health),
-                    web.get(DETAILS_PATH, details_page),
+                    web.get(DETAILS_PATH, details_page), web.get(GUIDE_PATH, guide_page),
+                    web.post(GUIDE_PATH, guide_change),
+                    web.get(GUIDE_PATH + '.json', guide_json), web.post(GUIDE_PATH + '.json', guide_json_change),
                     web.get('/artwork/{kind:poster|landscape}', artwork_image),
                     web.get('/artwork/still', artwork_still),
                     web.get('/artwork/details', artwork_details), web.get('/artwork/person', artwork_person)])
@@ -193,6 +264,7 @@ def create_app(guide: Guide, artwork: Artwork | None, hours: float = 0) -> web.A
         app[ARTWORK] = artwork
         app.add_routes([web.get(ARTWORK_PATH, artwork_page), web.post(ARTWORK_PATH, artwork_change),
                         web.get(ARTWORK_PATH + '/search.json', artwork_search),
+                        web.get(ARTWORK_PATH + '/lengths.json', artwork_lengths),
                         web.get(ARTWORK_PATH + '/artwork.js', artwork_script)])
     app.cleanup_ctx.append(lambda a: _running(a, hours))
     return app
