@@ -12,8 +12,7 @@ cp .env.example .env
 mkdir -p data
 ```
 
-In `.env`, set `TMDB_API_KEY`, and this computer's address in `PUBLIC_URL` (where players get the guide's pictures) and
-`BIND_ADDRESS` (so that other devices on your network can reach them). Then:
+In `.env`, set `BIND_ADDRESS` (this computer's address on your network) and `TMDB_API_KEY`. Then:
 
 ```bash
 docker compose up -d --build
@@ -21,7 +20,10 @@ docker compose up -d --build
 
 **Then choose your TV guide** at `http://<server>:5006/guide`. There is no default: until you choose, there is artwork
 but no guide. Pick your area in Australia, or enter the address of any other XMLTV guide. FetchTVWeb can pick it for
-you, when your box makes the area clear. (Or set `SOURCE_URL` in `.env`.) The first build takes several minutes.
+you, when your box makes the area clear. The first build takes several minutes.
+
+If you have IPTV channels, for example from [Dispatcharr](https://github.com/Dispatcharr/Dispatcharr), you can add their
+guide on the same page.
 
 ## Use it
 

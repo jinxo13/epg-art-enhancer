@@ -97,10 +97,19 @@ def _wanted(guide: Guide, form) -> str:
 
 
 async def guide_change(request: web.Request) -> web.StreamResponse:
-    """The guide to build on: one of those offered, one entered by address, or the one in the settings"""
+    """The guide to build on: one of those offered, one entered by address, or the one in the settings. Or the IPTV guide
+    to add to it, or no longer to."""
     guide, form = request.app[GUIDE], await request.post()
     try:
-        await guide.change_source(_wanted(guide, form))
+        if form.get('action') == 'iptv':
+            address = str(form.get('url', '')).strip()
+            if not address:
+                raise SourceError('Enter the address of an IPTV guide')
+            await guide.change_iptv(address)
+        elif form.get('action') == 'iptv-none':
+            await guide.change_iptv('')
+        else:
+            await guide.change_source(_wanted(guide, form))
     except SourceError as error:
         return guide_html(request, str(error), status=400)
     raise web.HTTPSeeOther(GUIDE_PATH)

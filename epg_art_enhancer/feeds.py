@@ -128,6 +128,11 @@ def covered_until(tree: ET.Element) -> float | None:
     return max((t for t in times if t is not None), default=None)
 
 
+def has_numbered_channels(tree: ET.Element) -> bool:
+    """Whether add_iptv can take anything from this guide: it goes by channel ids that are numbers"""
+    return any((channel.get('id') or '').isdigit() for channel in tree.findall('channel'))
+
+
 def add_iptv(tree: ET.Element, iptv: ET.Element, now: float) -> None:
     """Add the IPTV listings from just finished to a week ahead, numbered as on the PVR so that it pairs them by
     number. Only programmes of a channel the feed declares are taken."""

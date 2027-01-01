@@ -31,9 +31,12 @@ class Guide:
     def __init__(self, folder: Path, source: str, public_url: str, artwork: Artwork | None,
                  iptv: str = '', retrieve: Callable = feeds.fetch, check: Callable = pictures.picture_works):
         self.path = folder / 'guide.xml'
-        self.folder, self.iptv = folder, iptv
-        self.setting, self.choice = source, sources.Choice(folder)  # what the settings say, and the page
+        self.folder = folder
+        self.setting, self.choice = source, sources.Choice(folder / 'chosen-guide.json')  # the settings', the page's
         self.source = self.choice.read() or source
+        self.iptv_choice = sources.Choice(folder / 'chosen-iptv-guide.json')
+        chosen = self.iptv_choice.read()
+        self.iptv = iptv if chosen is None else chosen
         self.changing = False  # another guide was chosen and is not built yet
         self._reading = asyncio.Lock()  # held while the feeds and their copies are read or replaced
         self._wake = asyncio.Event()  # rebuild now
@@ -97,22 +100,46 @@ class Guide:
             raise SourceError('Enter the full http or https address of a guide')
         if not self.public_url:
             raise SourceError('Set PUBLIC_URL first: the guide needs it for its picture links')
-        try:
-            data = await asyncio.to_thread(self.retrieve, wanted)
-            await asyncio.to_thread(feeds.parse, data)
-        except ET.ParseError:
-            raise SourceError(f'{sources.name(wanted)} did not send an XMLTV guide') from None
-        except (OSError, ValueError, http.client.HTTPException) as error:
-            # not the error's own words for a bad address: they can repeat a login in it
-            reason = 'the address is not valid' if isinstance(error, http.client.InvalidURL) else str(error)
-            raise SourceError(f'{sources.name(wanted)} could not be used: {reason}') from None
+        data, _ = await self._try(wanted)
         async with self._reading:
             # the old guide's copy must not stand in for this one, or be compared with it
             await asyncio.to_thread(feeds.write, self.folder / 'source.xml', data)
-            self.choice.save(address)
+            if address:
+                self.choice.save(address)
+            else:
+                self.choice.forget()
             self.source, self.changing = wanted, True
         log.info('The guide now comes from %s', sources.name(wanted))
         self._wake.set()
+
+    async def change_iptv(self, address: str) -> None:
+        """Add the IPTV channels of the guide at this address from now on, once it has been read; '' for none"""
+        data = b''
+        if address:
+            if not sources.valid(address):
+                raise SourceError('Enter the full http or https address of an IPTV guide')
+            data, tree = await self._try(address)
+            if not feeds.has_numbered_channels(tree):
+                raise SourceError(f"{sources.host(address)} can't be used: its channel ids are not numbers")
+        async with self._reading:
+            if data:
+                await asyncio.to_thread(feeds.write, self.folder / 'iptv.xml', data)
+            self.iptv_choice.save(address)
+            self.iptv, self.changing = address, bool(self.source)
+        log.info('The IPTV guide now comes from %s', sources.host(address) if address else 'nowhere')
+        self._wake.set()
+
+    async def _try(self, address: str) -> tuple[bytes, ET.Element]:
+        """The guide at an address, or why it can't be used"""
+        try:
+            data = await asyncio.to_thread(self.retrieve, address)
+            return data, await asyncio.to_thread(feeds.parse, data)
+        except ET.ParseError:
+            raise SourceError(f'{sources.name(address)} did not send an XMLTV guide') from None
+        except (OSError, ValueError, http.client.HTTPException) as error:
+            # not the error's own words for a bad address: they can repeat a login in it
+            reason = 'the address is not valid' if isinstance(error, http.client.InvalidURL) else str(error)
+            raise SourceError(f'{sources.name(address)} could not be used: {reason}') from None
 
     def _merge(self) -> tuple[ET.Element, int]:
         cached = self._cached = {'using_cached_source': False, 'iptv_problem': False}
@@ -165,7 +192,7 @@ class Guide:
             return
         started = time.monotonic()
         async with self._reading:
-            source = self.source
+            used = self.source, self.iptv
             tree, numbered = await asyncio.to_thread(self._merge)
         self.clues = guide_clues.read(
             tree.findall('programme'),
@@ -180,7 +207,7 @@ class Guide:
             extra.update(self.artwork.counts())
         extra['build_seconds'] = round(time.monotonic() - started)
         await asyncio.to_thread(self._finish, tree, numbered, extra)
-        if source == self.source:
+        if used == (self.source, self.iptv):
             self.changing = False
 
     async def loop(self, hours: float, retry_seconds: float = 600) -> None:

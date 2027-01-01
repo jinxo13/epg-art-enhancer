@@ -10,6 +10,7 @@ from aiohttp import web
 
 from epg_art_enhancer import __version__, sources
 from epg_art_enhancer.artwork import Artwork
+from epg_art_enhancer.feeds import IPTV_NUMBERS
 from epg_art_enhancer.guide import Guide
 from epg_art_enhancer.matching import normalise
 from epg_art_enhancer.tmdb import tmdb_link
@@ -47,7 +48,7 @@ input[type=text],input[type=url],select{width:18rem;max-width:100%;font:inherit;
 border-radius:.5rem;background:var(--card);color:var(--text)}
 button{font:inherit;padding:.4rem .9rem;border:1px solid var(--line);border-radius:.5rem;background:var(--card);
 color:var(--text);cursor:pointer}button:hover{border-color:var(--accent);color:var(--accent)}
-.choose{padding:.9rem 1rem}.choose p{margin:0 0 .7rem}.choose form{display:flex;flex-wrap:wrap;gap:.5rem}
+.choose{padding:.9rem 1rem}.choose p{margin:0 0 .7rem}.choose form+form{margin-top:.6rem}.choose form{display:flex;flex-wrap:wrap;gap:.5rem}
 .card{background:var(--card);border:1px solid var(--line);border-radius:.75rem;overflow:hidden;
 box-shadow:0 1px 3px rgb(0 0 0/.06)}
 .grid{display:grid;gap:1rem;grid-template-columns:repeat(auto-fit,minmax(min(24rem,100%),1fr));align-items:start}
@@ -236,6 +237,7 @@ def guide_html(request: web.Request, error: str = '', status: int = 200) -> web.
     rows = [('In use', now)]
     if guide.source:
         rows.append(('Chosen', 'In the settings (SOURCE_URL)' if guide.source == guide.setting else 'On this page'))
+    rows.append(('IPTV guide', html.escape(sources.host(guide.iptv)) if guide.iptv else 'None'))
     if guide.changing:
         rows.append(('State', 'Being rebuilt: players get the last guide until it is done'))
     options = ''.join(f'<option{" selected" if url == guide.source else ""}>{html.escape(name)}</option>'
@@ -244,6 +246,8 @@ def guide_html(request: web.Request, error: str = '', status: int = 200) -> web.
 <p class="muted">Use SOURCE_URL again: {html.escape(sources.name(guide.setting))}</p>
 <form method="post" action="{GUIDE_PATH}"><button name="action" value="setting">Use the settings</button></form>
 </div></section>""" if guide.setting and guide.source != guide.setting else ''
+    remove = (f'<form method="post" action="{GUIDE_PATH}"><button name="action" value="iptv-none">Stop using it</button></form>'
+              if guide.iptv else '')
     message = f'<p class="error" role="alert">{html.escape(error)}</p>' if error else ''
     page = f"""<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
@@ -266,6 +270,12 @@ def guide_html(request: web.Request, error: str = '', status: int = 200) -> web.
 <form method="post" action="{GUIDE_PATH}"><input type="url" name="url" required aria-label="Guide address"
  placeholder="http://guide.example.lan/guide.xml"> <button name="action" value="enter">Use this address</button></form>
 </div></section>
+<section class="card"><h2>Add IPTV channels (optional)</h2><div class="choose">
+<p class="muted">The guide of your IPTV channels, such as Dispatcharr's: copy its EPG address. Its channel ids must be
+numbers, and channels are numbered from {IPTV_NUMBERS} up.</p>
+<form method="post" action="{GUIDE_PATH}"><input type="url" name="url" required aria-label="IPTV guide address"
+ placeholder="http://dispatcharr.example.lan:9191/output/epg"> <button name="action" value="iptv">Add</button></form>
+{remove}</div></section>
 {back}
 </div>
 </main>
@@ -279,7 +289,7 @@ async def details_page(request: web.Request) -> web.Response:
     age, status = guide.age() if guide.source else None, guide.status if guide.source else {}
     built = 'Not built yet' if age is None else time.strftime('%d %b %Y, %H:%M', time.localtime(time.time() - age))
     health = guide.health()
-    state = ('Being rebuilt from another guide' if guide.changing and age is not None
+    state = ('Being rebuilt' if guide.changing and age is not None
              else 'Still being built' if age is None else 'Out of date' if not health['healthy']
              else 'Degraded' if health['degraded'] else 'Up to date')
     badge = f'<span class="badge{" good" if state == "Up to date" else ""}">{state}</span>'

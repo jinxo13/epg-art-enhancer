@@ -46,26 +46,26 @@ def name(address: str) -> str:
 
 
 class Choice:
-    """The guide chosen on the page, kept over restarts. It goes before the one in the settings."""
+    """A guide chosen on the page, kept over restarts. It goes before the one in the settings."""
 
-    def __init__(self, folder: Path):
-        self.path = folder / 'chosen-guide.json'
+    def __init__(self, path: Path):
+        self.path = path
 
-    def read(self) -> str:
+    def read(self) -> str | None:
+        """The address, '' for none at all, or None when nothing was chosen"""
         try:
             address = json.loads(self.path.read_text())['url']
         except FileNotFoundError:
-            return ''
+            return None
         except (OSError, ValueError, KeyError, TypeError):
             address = None
-        if isinstance(address, str) and valid(address):
+        if isinstance(address, str) and (not address or valid(address)):
             return address
         log.warning('%s cannot be used, so the guide in the settings is', self.path.name)
-        return ''
+        return None
 
     def save(self, address: str) -> None:
-        """An empty address goes back to the settings"""
-        if address:
-            feeds.write(self.path, json.dumps({'url': address}).encode())
-        else:
-            self.path.unlink(missing_ok=True)
+        feeds.write(self.path, json.dumps({'url': address}).encode())
+
+    def forget(self) -> None:
+        self.path.unlink(missing_ok=True)

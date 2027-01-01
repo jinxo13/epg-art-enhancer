@@ -25,6 +25,11 @@ read first, and refused if it isn't one; then the guide is rebuilt, and players 
 The choice is kept in the data folder and goes before `SOURCE_URL`; the page has a button to go back to that.
 An address can hold a login, so only its server is shown.
 
+The page can also add the guide of your IPTV channels, such as the EPG address that Dispatcharr gives. Only channels whose
+id is a number are taken, as 1000 plus that number: give them the same numbers in your player or PVR.
+
+Both can be set in the environment instead, as `SOURCE_URL` and `IPTV_URL`.
+
 Without a choice or `SOURCE_URL` it serves artwork and details, and no guide. A guide needs `PUBLIC_URL`.
 
 ## Requests

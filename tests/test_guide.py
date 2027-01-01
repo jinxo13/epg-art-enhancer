@@ -392,10 +392,34 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
                 await self.guide.change_source('http://new.example.lan')
         task.cancel()
 
+    async def test_adding_an_iptv_guide(self):
+        address = 'http://user:secret@iptv.example.lan/output/epg'
+        self.guide.retrieve = {'main': FEED, 'iptv': IPTV, address: IPTV,
+                               'http://names.example.lan': FEED, 'http://text.example.lan': b'text'}.__getitem__
+        self.assertEqual((await self.choose(action='iptv-none')).status, 303)
+        await self.guide.build()
+        self.assertNotIn(b'iptv-7', self.guide.path.read_bytes())
+        self.assertEqual(Guide(self.guide.folder, 'main', PUBLIC, None, iptv='iptv').iptv, '', 'kept, before the settings')
+        self.assertEqual((await self.choose(action='iptv', url=address)).status, 303)
+        self.assertTrue(self.guide.changing)
+        await self.guide.build()
+        self.assertFalse(self.guide.changing)
+        self.assertIn(b'iptv-7', self.guide.path.read_bytes())
+        page = await (await self.client.get('/guide')).text()
+        self.assertIn('iptv.example.lan', page)
+        self.assertIn('Stop using it', page)
+        self.assertNotIn('secret', page)
+        for url, said in (('http://names.example.lan', 'not numbers'), ('http://text.example.lan', 'did not send'),
+                          ('x', 'full http'), ('', 'Enter the address')):
+            answer = await self.choose(action='iptv', url=url)
+            self.assertEqual(answer.status, 400)
+            self.assertIn(said, await answer.text())
+        self.assertEqual(self.guide.iptv, address)
+
     def test_a_damaged_choice_is_ignored(self):
         self.guide.choice.path.write_text('[]')
         with self.assertLogs('epg_art_enhancer.sources', 'WARNING'):
-            self.assertEqual(self.guide.choice.read(), '')
+            self.assertIsNone(self.guide.choice.read())
 
     async def test_the_loop_keeps_going_after_an_error(self):
         self.guide.source = 'missing'
@@ -440,7 +464,7 @@ class SettingsTests(unittest.IsolatedAsyncioTestCase):
     def test_a_guide_needs_a_public_address(self):
         with self.assertRaisesRegex(SystemExit, 'PUBLIC_URL'):
             build_app({**self.settings, 'PUBLIC_URL': ''})
-        Choice(Path(self.settings['DATA_DIR'])).save('http://chosen.example.lan')
+        Choice(Path(self.settings['DATA_DIR']) / 'chosen-guide.json').save('http://chosen.example.lan')
         with self.assertRaisesRegex(SystemExit, 'PUBLIC_URL'):
             build_app({'DATA_DIR': self.settings['DATA_DIR']})
 
