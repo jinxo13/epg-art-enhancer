@@ -264,7 +264,7 @@ def guide_html(request: web.Request, error: str = '', status: int = 200) -> web.
 <title>Guide</title>
 {PAGE_STYLE}
 </head><body>
-{_tabs(GUIDE_PATH, ARTWORK in request.app)}
+{_tabs(GUIDE_PATH, request.app[ARTWORK].current is not None)}
 <main>
 <h1>Guide</h1>
 <p>The XMLTV guide that pictures are added to. A new one is read before it is used, which can take a minute.</p>

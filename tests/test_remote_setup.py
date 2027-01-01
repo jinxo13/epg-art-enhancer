@@ -61,15 +61,19 @@ class KeyTests(Case):
     async def test_a_key_starts_the_pictures_without_a_restart(self):
         self.assertFalse((await (await self.client.get('/health')).json())['artwork'])
         self.assertEqual((await self.client.get('/artwork')).status, 404)
+        self.assertNotIn('href="/artwork"', await (await self.client.get('/guide')).text())
         reply = await self.client.post('/setup/tmdb.json', json={'key': f' {GOOD} '}, headers=AUTH)
         self.assertEqual((reply.status, await reply.json()), (200, {'ok': True}))
         self.assertTrue((await (await self.client.get('/health')).json())['artwork'])
         self.assertEqual((await self.client.get('/artwork')).status, 200)
+        self.assertIn('href="/artwork"', await (await self.client.get('/guide')).text())
         self.assertIsNotNone(self.guide.shows)
         self.assertEqual(remote_setup.saved_key(self.folder), GOOD)
         self.assertEqual(stat.S_IMODE((self.folder / remote_setup.KEY_FILE).stat().st_mode), 0o600)
         first = self.guide.artwork
+        self.guide._wake.clear()
         await self.client.post('/setup/tmdb.json', json={'key': OTHER}, headers=AUTH)
+        self.assertTrue(self.guide._wake.is_set())  # built again, with what the old key could not find
         self.assertIs(self.guide.artwork, first)  # the same artwork, with the new key
         self.assertEqual(first._key, OTHER)
 

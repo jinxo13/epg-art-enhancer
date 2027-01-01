@@ -54,6 +54,10 @@ class Guide:
     def use_artwork(self, artwork: Artwork) -> None:
         """Pictures from now on, and build the guide again with them"""
         self.artwork, self.shows = artwork, Shows(self.folder, artwork)
+        self.rebuild()
+
+    def rebuild(self) -> None:
+        """Build the guide again now"""
         self.changing = bool(self.source)
         self._wake.set()
 

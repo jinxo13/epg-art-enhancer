@@ -51,6 +51,7 @@ class Pictures:
     def use_key(self, key: str) -> None:
         if self.current is not None:
             self.current.use_key(key)
+            self.guide.rebuild()  # what the old key could not find
             return
         artwork = self.make(key)
         artwork.open()
