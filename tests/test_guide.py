@@ -17,6 +17,7 @@ from epg_art_enhancer import feeds, pictures
 from epg_art_enhancer.__main__ import build_app
 from epg_art_enhancer.guide import Guide
 from epg_art_enhancer.sources import GUIDES, Choice
+from epg_art_enhancer.sources import shown as shown_address
 from epg_art_enhancer.web import RequestLog, create_app
 from tests.fakes import FakeTmdb, result
 
@@ -324,7 +325,7 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
         for text in ('other.example.lan', 'Being rebuilt', 'Use the settings'):
             self.assertIn(text, page)
         self.assertNotIn('secret', page)
-        self.assertNotIn('token', page)
+        self.assertNotIn('abc', page)
         await self.guide.build()  # far smaller than the last guide, but not a fragment of it
         self.assertFalse(self.guide.changing or self.guide.status['using_cached_source'])
         self.assertIn(b'Other', self.guide.path.read_bytes())
@@ -415,6 +416,26 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(answer.status, 400)
             self.assertIn(said, await answer.text())
         self.assertEqual(self.guide.iptv, address)
+
+    def test_addresses_are_shown_without_their_login(self):
+        key = 'a1b2c3d4e5f6a7b8c9d0e1f2'
+        for address, shown in (
+                ('http://tv.example.lan:9191/output/epg/Living%20Room', 'http://tv.example.lan:9191/output/epg/Living%20Room'),
+                ('https://me:secret@tv.example.lan/x.xml', 'https://•••@tv.example.lan/x.xml'),
+                ('http://tv.example.lan/xmltv.php?username=me&password=secret&days=7&u=',
+                 'http://tv.example.lan/xmltv.php?username=•••&password=•••&days=7&u='),
+                (f'http://tv.example.lan/{key}/{key}.xml?{key}', 'http://tv.example.lan/•••/•••.xml?•••'),
+                (f'http://tv.example.lan/a?id={key}#{key}', 'http://tv.example.lan/a?id=•••')):
+            self.assertEqual(shown_address(address), shown)
+        for address in GUIDES.values():
+            self.assertEqual(shown_address(address), address)
+
+    async def test_the_guide_page_shows_the_addresses(self):
+        self.guide.source, self.guide.iptv = GUIDES['Australia: Hobart'], 'http://tv.example.lan/epg?token=secret&a=<b>'
+        page = await (await self.client.get('/guide')).text()
+        self.assertIn(f'Australia: Hobart<small class="address">{GUIDES["Australia: Hobart"]}</small>', page)
+        self.assertIn('http://tv.example.lan/epg?token=•••&amp;a=&lt;b&gt;</small>', page)
+        self.assertNotIn('secret', page)
 
     def test_a_damaged_choice_is_ignored(self):
         self.guide.choice.path.write_text('[]')

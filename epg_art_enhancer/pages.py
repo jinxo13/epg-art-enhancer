@@ -56,6 +56,7 @@ table{border-collapse:collapse;width:100%}
 td,th{padding:.55rem 1rem;border-bottom:1px solid var(--line);text-align:left;vertical-align:middle}
 tr:last-child td,tr:last-child th{border-bottom:0}
 .facts th{font-weight:400;color:var(--muted)}.facts td{font-weight:600;text-align:right;overflow-wrap:anywhere}
+.address{display:block;font-weight:400}
 .titles th{font-size:.8rem;text-transform:uppercase;letter-spacing:.04em;color:var(--muted)}
 .titles tr:hover td{background:var(--soft)}.titles td:first-child{width:5rem}.titles td:last-child{text-align:right}
 .says{display:block;margin:.2rem 0 0;max-width:36rem;font-size:.85rem}p.says{color:var(--muted)}
@@ -230,14 +231,18 @@ def _artwork_row(entry: dict, about: dict | None, built: bool) -> str:
     return f'<tr><td>{picture}</td><td>{html.escape(title)}{_guide_says(about, built)}</td><td>{match}</td><td>{button}</td></tr>'
 
 
+def _with_address(text: str, address: str) -> str:
+    return f'{html.escape(text)}<small class="address">{html.escape(sources.shown(address))}</small>'
+
+
 def guide_html(request: web.Request, error: str = '', status: int = 200) -> web.Response:
-    """Which guide is used, and the ways to choose another. An entered address is not shown again: it can hold a login"""
+    """Which guide is used, and the ways to choose another. Addresses are shown with any login in them masked"""
     guide = request.app[GUIDE]
-    now = html.escape(sources.name(guide.source)) if guide.source else 'None: only artwork is served'
-    rows = [('In use', now)]
+    rows = [('In use', _with_address(sources.name(guide.source), guide.source) if guide.source
+             else 'None: only artwork is served')]
     if guide.source:
         rows.append(('Chosen', 'In the settings (SOURCE_URL)' if guide.source == guide.setting else 'On this page'))
-    rows.append(('IPTV guide', html.escape(sources.host(guide.iptv)) if guide.iptv else 'None'))
+    rows.append(('IPTV guide', _with_address(sources.host(guide.iptv), guide.iptv) if guide.iptv else 'None'))
     if guide.changing:
         rows.append(('State', 'Being rebuilt: players get the last guide until it is done'))
     options = ''.join(f'<option{" selected" if url == guide.source else ""}>{html.escape(name)}</option>'

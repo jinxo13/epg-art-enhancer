@@ -28,7 +28,7 @@ get their own picture.
 The `/guide` page offers xmltv.net's Australian guides and takes the address of any other XMLTV guide. The new guide is
 read first, and refused if it isn't one; then the guide is rebuilt, and players get the last one until that is done.
 The choice is kept in the data folder and goes before `SOURCE_URL`; the page has a button to go back to that.
-An address can hold a login, so only its server is shown.
+The page shows the addresses in use. It has no login, so a password, user name or key in an address is masked.
 
 The page can also add the guide of your IPTV channels, such as the EPG address that Dispatcharr gives. Only channels whose
 id is a number are taken, as 1000 plus that number: give them the same numbers in your player or PVR.

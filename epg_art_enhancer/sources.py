@@ -3,12 +3,17 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 
 from epg_art_enhancer import feeds
 
 log = logging.getLogger(__name__)
+MASK = '•••'
+# parts of an address that can be a login: a parameter's name, or a long value with digits in it, like a key
+SECRET_NAME = re.compile(r'user|login|e?mail|pass|pwd|pin|key|token|auth|secret|sig|session|code|^[up]$', re.IGNORECASE)
+KEY_LIKE = re.compile(r'(?=.*\d)[\w.~+=-]{20,}')
 XMLTV_NET = 'https://xmltv.net/xml_files/'
 # Free guides by area: name, address. Any other is entered by its address.
 PLACES = (  # the file has the same name, with _ for a space
@@ -38,6 +43,29 @@ def valid(address: str) -> bool:
 def host(address: str) -> str:
     """A feed's server only: its path or query can hold a login"""
     return urlsplit(address).hostname or 'not set'
+
+
+def shown(address: str) -> str:
+    """A feed's full address, for a page without a login: any password, user name or key in it is masked"""
+    parts = urlsplit(address)
+    server = parts.netloc.rpartition('@')[2]
+    path = '/'.join(_masked(part) for part in parts.path.split('/'))
+    query = '&'.join(_masked_parameter(part) for part in parts.query.split('&')) if parts.query else ''
+    return f"{parts.scheme}://{MASK + '@' if '@' in parts.netloc else ''}{server}{path}{'?' + query if query else ''}"
+
+
+def _masked(text: str) -> str:
+    stem, dot, ending = text.rpartition('.')  # a key can have '.xml' after it
+    if dot and KEY_LIKE.fullmatch(unquote(stem)):
+        return f'{MASK}.{ending}' if len(ending) <= 4 else MASK
+    return MASK if KEY_LIKE.fullmatch(unquote(text)) else text
+
+
+def _masked_parameter(text: str) -> str:
+    key, equals, value = text.partition('=')
+    if not equals:
+        return _masked(text)
+    return f'{key}={MASK if value and SECRET_NAME.search(unquote(key)) else _masked(value)}'
 
 
 def name(address: str) -> str:
