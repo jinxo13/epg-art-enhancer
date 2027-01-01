@@ -12,6 +12,11 @@ Titles are looked up on [TMDB](https://www.themoviedb.org/) by name. The guide t
    same name that has them.
 5. A series TMDB has no picture of is looked up on [TVmaze](https://www.tvmaze.com/).
 
+Some channels carry one show and list only the episode's name as the title: "Harold's Gamble" on the channel "Hardcore
+Pawn". When TMDB has a show with the channel's name, and enough of the channel's titles are that show's episodes or name
+their guests (or are only "Episode 5", on a channel that lists the show itself too), the guide gives the show as the title and the episode as its sub-title. Such channels are remembered in
+`show-channels.json` in the data folder.
+
 The `/artwork` page lists each title with what your guide says of it: show or movie, how long it is on for, and a
 description. **Search TMDB** shows more of its listings above the results, which have their length and seasons.
 

@@ -15,6 +15,7 @@ from pathlib import Path
 MAX_XML = 30 * 1024 * 1024  # some players refuse more than 32 MiB
 DAY = 86400
 USER_AGENT = 'epg-art-enhancer'
+IPTV_SUFFIX = ' IPTV'  # tells an IPTV channel from the aerial one of its name
 IPTV_NUMBERS = 1000  # IPTV channels are numbered 1000 plus their own number
 IPTV_PAST_SECONDS = 2 * 3600  # how long a finished IPTV programme stays listed
 # titles that end with the episode: "Name S3 Ep. 4" or "Name: Season 3 Episode 4"
@@ -153,7 +154,7 @@ def add_iptv(tree: ET.Element, iptv: ET.Element, now: float) -> None:
         if key not in listed:
             continue
         entry = ET.Element('channel', id='iptv-' + key)
-        ET.SubElement(entry, 'display-name').text = (channel.findtext('display-name') or key) + ' IPTV'
+        ET.SubElement(entry, 'display-name').text = (channel.findtext('display-name') or key) + IPTV_SUFFIX
         ET.SubElement(entry, 'lcn').text = str(IPTV_NUMBERS + int(key))
         tree.insert(at, entry)
         at += 1

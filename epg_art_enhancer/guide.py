@@ -16,6 +16,7 @@ from epg_art_enhancer import clues as guide_clues
 from epg_art_enhancer import feeds, pictures, sources
 from epg_art_enhancer.artwork import Artwork
 from epg_art_enhancer.matching import Hint, normalise
+from epg_art_enhancer.shows import Shows
 
 log = logging.getLogger(__name__)
 # the guide is unhealthy with less of the main feed than this still to come
@@ -41,6 +42,7 @@ class Guide:
         self._reading = asyncio.Lock()  # held while the feeds and their copies are read or replaced
         self._wake = asyncio.Event()  # rebuild now
         self.public_url, self.artwork, self.retrieve = public_url.rstrip('/'), artwork, retrieve
+        self.shows = Shows(folder, artwork) if artwork else None
         self.checker = pictures.Checker(folder / 'pictures.json', check)
         self.clues: dict[str, guide_clues.TitleClues] = {}
         self.status_path = folder / 'status.json'
@@ -194,9 +196,18 @@ class Guide:
         async with self._reading:
             used = self.source, self.iptv
             tree, numbered = await asyncio.to_thread(self._merge)
+        shows: dict[str, str] = {}
+        if self.shows:
+            try:
+                shows = await self.shows.name_episodes(tree)
+            except Exception:  # those channels keep their titles as they were given
+                log.warning('Single-show channels could not be checked', exc_info=True)
         self.clues = guide_clues.read(
             tree.findall('programme'),
             {c.get('id', ''): (c.findtext('display-name') or '').strip() for c in tree.findall('channel')})
+        for title, reference in shows.items():
+            if title in self.clues:
+                self.clues[title].tmdb_ids.add(reference)
         extra: dict = {'artwork_problem': False}
         if self.artwork:
             try:
